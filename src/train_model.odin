@@ -227,23 +227,40 @@ models_build :: proc(b: ^Builder) {
 		m := mesh_begin(b)
 		D := VEH[k] // half length, half width, height, bonnet
 		hl, hw, h, bo := D[0], D[1], D[2], D[3]
-		pen(b, .Car_Paint, 1, .2, 0, true)
 		wy := k == 1 ? f32(.92) : k == 3 ? 1.35 : 1.05
-		box2(b, {-hw, .30, -hl}, {hw, wy, hl})
-		z0, z1 := -hl + (k == 1 ? .25 : .02), hl - bo
-		rf := k == 1 ? f32(.55) : k == 3 ? .06 : .28
-		top := [4]vec3{{-hw * .88, h, z0 + (k == 1 ? .3 : .05)}, {hw * .88, h, z0 + (k == 1 ? .3 : .05)}, {hw * .88, h, z1 - rf}, {-hw * .88, h, z1 - rf}}
-		low := [4]vec3{{-hw, wy, z0}, {hw, wy, z0}, {hw, wy, z1}, {-hw, wy, z1}}
-		quad(b, top[0], top[1], top[2], top[3])
-		pen(b, .Car_Paint, {.06, .07, .08}, .1)
-		if k == 2 do pen(b, .Plain, {.90, .90, .89}, .5)
-		quad(b, low[1], low[2], top[2], top[1]); quad(b, low[0], low[3], top[3], top[0]); quad(b, low[0], low[1], top[1], top[0])
-		pen(b, .Car_Paint, {.05, .06, .07}, .1); quad(b, low[3], low[2], top[2], top[3])
-		pen(b, .Car_Paint, 1, .2, 0, true); for i in 0 ..< 4 do box_line(b, low[i], top[i], .045)
-		if k != 2 { zc := (z0 + z1) / 2; for sx in ([]f32{-1, 1}) do box_line(b, {sx * hw, wy, zc}, {sx * hw * .89, h, zc}, .05) }
+		R: f32 = k == 3 ? .46 : .30
+		sq: f32 = k == 1 ? 5.5 : 9
+		pen(b, .Car_Paint, 1, .2, 0, true) // body: rounded in plan, tucked in at the sills and at the waist
+		loft(b, {{{0, .27, 0}, {hw * .93, hl * .955}}, {{0, .36, 0}, {hw * .985, hl * .99}}, {{0, .58, 0}, {hw, hl}}, {{0, wy - .16, 0}, {hw * .995, hl * .995}}, {{0, wy - .04, 0}, {hw * .965, hl * .975}}, {{0, wy, 0}, {hw * .92, hl * .95}}}, 40, sq)
+		z0, z1 := -hl + (k == 1 ? .25 : .06), hl - max(bo, .05)
+		rf := k == 1 ? f32(.62) : k == 3 ? .10 : .34
+		zc, zr := (z0 + z1) / 2, (z1 - z0) / 2
+		tr0, tr1 := z0 + (k == 1 ? .38 : .10), z1 - rf
+		tc, tl := (tr0 + tr1) / 2, (tr1 - tr0) / 2
+		pen(b, .Car_Paint, k == 2 ? vec3{.86, .86, .85} : vec3{.035, .042, .048}, k == 2 ? .5 : .06) // glasshouse, or the box of a truck
+		loft(b, {{{0, wy - .03, zc}, {hw * .93, zr}}, {{0, (wy + h) / 2, (zc + tc) / 2}, {hw * .90, (zr + tl) / 2 + .02}}, {{0, h - .05, tc}, {hw * .83, tl + .02}}}, 40, sq + 1)
+		pen(b, .Car_Paint, 1, .2, 0, true)
+		loft(b, {{{0, h - .10, tc}, {hw * .855, tl + .045}}, {{0, h - .04, tc}, {hw * .84, tl + .02}}, {{0, h, tc}, {hw * .72, tl - .12}}}, 40, sq)
+		if k != 2 do for sx in ([]f32{-1, 1}) { // pillars
+			box_line(b, {sx * hw * .86, wy - .02, z1 - .10}, {sx * hw * .78, h - .06, tr1 - .06}, .032); box_line(b, {sx * hw * .86, wy - .02, z0 + .10}, {sx * hw * .78, h - .06, tr0 + .08}, .045)
+			for u in 1 ..= (k == 3 ? 5 : 1) { v := math.lerp(z0, z1, f32(u) / (k == 3 ? 6 : 2) - (k == 3 ? 0 : .06)); box_line(b, {sx * hw * .925, wy - .02, v}, {sx * hw * .835, h - .06, v}, .03) }
+		}
+		pen(b, .Plain, {.05, .05, .055}, .6) // bumpers, sills, grille, door shuts and handles
+		box2(b, {-hw * .90, .24, -hl * .985}, {hw * .90, .36, hl * .985}); box(b, {0, .60, hl - .01}, {hw * .46, .055, .02})
 		for sx in ([]f32{-1, 1}) {
-			for z in ([]f32{-hl * .62, hl * .62}) { R: f32 = k == 3 ? .46 : .30; pen(b, .Plain, {.07, .07, .07}, .9); tube(b, {sx * (hw - .18), R, z}, {sx * (hw + .015), R, z}, R, R, 14); pen(b, .Metal, {.7, .7, .7}, .4); tube(b, {sx * (hw + .012), R, z}, {sx * (hw + .022), R, z}, R * .6, R * .55, 10) }
-			pen(b, .Light, {1, .95, .85}, .8); box(b, {sx * hw * .72, .72, hl + .005}, {.15, .07, .012}); pen(b, .Light, {1, .06, .03}, .35); box(b, {sx * hw * .80, .78, -hl - .005}, {.09, .10, .012})
+			for v in ([]f32{-.30, .04, .36}) do box(b, {sx * hw * .994, (wy + .42) / 2, hl * v}, {.004, (wy - .52) / 2, .005})
+			for v in ([]f32{-.24, .10}) do box(b, {sx * hw * 1.0, wy - .17, hl * v}, {.014, .012, .07})
+			box(b, {sx * (hw + .09), wy + .10, z1 - .32}, {.085, .065, .045})
+			for z in ([]f32{-hl * .62, hl * .62}) {
+				pen(b, .Plain, {.018, .018, .02}, .95); tube(b, {sx * (hw - .25), R + .02, z}, {sx * (hw + .006), R + .02, z}, R + .065, R + .065, 20)
+				pen(b, .Plain, {.05, .05, .052}, .85); tube(b, {sx * (hw - .16), R, z}, {sx * (hw + .016), R, z}, R, R - .015, 20)
+				pen(b, .Metal, {.62, .63, .65}, .3); tube(b, {sx * (hw + .01), R, z}, {sx * (hw + .022), R, z}, R * .66, R * .60, 14)
+				pen(b, .Plain, {.07, .07, .075}, .6); for q in 0 ..< 5 { a := f32(q) * math.TAU / 5; e := vec3{0, math.cos(a), math.sin(a)} * R * .40; box(b, {sx * (hw + .023), R, z} + e, {.002, .035, .035}) }
+				pen(b, .Plain, {.05, .05, .055}, .6)
+			}
+			pen(b, .Car_Paint, {.70, .72, .74}, .05); box(b, {sx * hw * .74, .70, hl - .035}, {.17, .075, .03})
+			pen(b, .Light, {1, .95, .85}, .8); box(b, {sx * hw * .72, .70, hl + .002}, {.09, .045, .008}); pen(b, .Light, {1, .06, .03}, .35); box(b, {sx * hw * .82, .80, -hl + .01}, {.08, .11, .02})
+			pen(b, .Plain, {.05, .05, .055}, .6)
 		}
 		pen(b, .Plain, {.95, .95, .92}, .5); box(b, {0, .48, hl + .01}, {.165, .083, .008}); box(b, {0, .58, -hl - .01}, {.165, .083, .008})
 		mesh_end(b, &m, hl + 1.5); M.vehicle[k] = m

@@ -43,7 +43,7 @@ Tree_Chunk :: struct { lo, hi: vec3, kind: [3]Range }
 Wire :: struct { a, b: vec4 }
 Wire_Chunk :: struct { lo, hi: vec3, rng: Range }
 
-Pipe :: enum { World, Inst, Glass, Sky, Water, Wire, Rain, Shadow, Shadow_Inst, Crowd, Shadow_Crowd, Sky_Lut, Ao, Down, Up_Add, Post }
+Pipe :: enum { World, Inst, Glass, Sky, Water, Wire, Rain, Shadow, Shadow_Inst, Crowd, Shadow_Crowd, Kit, Shadow_Kit, Sky_Lut, Ao, Down, Up_Add, Post }
 
 Gpu :: struct {
 	dev:                                       ^sdl.GPUDevice,
@@ -55,10 +55,13 @@ Gpu :: struct {
 	ms_col, ms_z, ms_depth, col, z, ao, shadow_tex, sky, noise, sign, land, road, height: ^sdl.GPUTexture,
 	bloom:                                     [BLOOM_LEVELS]^sdl.GPUTexture,
 	s_lin, s_rep, s_cmp, s_near, s_sky, s_aniso: ^sdl.GPUSampler,
-	vb, ib, inst, wires, water_vb, water_ib:   ^sdl.GPUBuffer,
+	vb, ib, inst, wires, kits, water_vb, water_ib: ^sdl.GPUBuffer,
 	water_n:                                   u32,
 	chunks:                                    [dynamic]Chunk,
 	trees:                                     [dynamic]Tree_Chunk,
+	kit_cells:                                 [dynamic]Kit_Cell,
+	strew:                                     [dynamic]Strew_Cell,
+	strewn:                                    [Strewn]Mesh,
 	wire_chunks:                               [dynamic]Wire_Chunk,
 	tree_mesh:                                 [3][4]Mesh, // kind, lod (2 = near shadow caster, 3 = far)
 	draws:                                     [dynamic]Draw,
@@ -74,6 +77,8 @@ gpu: Gpu
 @(private = "file") S_SHADOW_I := #load("../shaders/spv/shadow_inst.vert.spv")
 @(private = "file") S_CROWD_V := #load("../shaders/spv/crowd.vert.spv")
 @(private = "file") S_SHADOW_C := #load("../shaders/spv/shadow_crowd.vert.spv")
+@(private = "file") S_KIT_V := #load("../shaders/spv/kit.vert.spv")
+@(private = "file") S_SHADOW_K := #load("../shaders/spv/shadow_kit.vert.spv")
 @(private = "file") S_SHADOW_F := #load("../shaders/spv/shadow.frag.spv")
 @(private = "file") S_WATER_V := #load("../shaders/spv/water.vert.spv")
 @(private = "file") S_WATER_F := #load("../shaders/spv/water.frag.spv")
@@ -95,7 +100,7 @@ die :: proc(what: string) { fmt.panicf("%s: %s", what, sdl.GetError()) }
 Pipe_Desc :: struct {
 	vs, fs:            []u8,
 	vu, fsmp, fu, vsb: u32, // vsb: vertex storage buffers
-	verts, inst, wire, pos_only: bool,
+	verts, inst, wire, kit, pos_only: bool,
 	color:             sdl.GPUTextureFormat, // INVALID = depth only
 	mrt, blend, add:   bool,
 	depth, write:      bool,
@@ -128,11 +133,11 @@ make_pipe :: proc(d: Pipe_Desc) -> ^sdl.GPUGraphicsPipeline {
 			na = 5
 		}
 	}
-	if d.inst || d.wire {
+	if d.inst || d.wire || d.kit {
 		bufs[nb] = {slot = nb, pitch = 32, input_rate = .INSTANCE}
-		l: u32 = d.wire ? 0 : 5
+		l: u32 = d.inst ? 5 : 0
 		at_[na] = {l, nb, .FLOAT4, 0}
-		at_[na + 1] = {l + 1, nb, .FLOAT4, 16}
+		at_[na + 1] = {l + 1, nb, d.kit ? .UINT4 : .FLOAT4, 16}
 		na += 2
 		nb += 1
 	}
@@ -224,6 +229,9 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	d.vs, d.vu, d.vsb = S_CROWD_V, 1, 2
 	g.pipe[.Crowd] = make_pipe(d)
 	d = W
+	d.vs, d.vu, d.verts, d.kit = S_KIT_V, 1, false, true
+	g.pipe[.Kit] = make_pipe(d)
+	d = W
 	d.blend, d.write = true, false
 	g.pipe[.Glass] = make_pipe(d)
 	d = {vs = S_FULL, fs = S_SKY, fsmp = 7, fu = 1, color = HDR, mrt = true, depth = true, cmp = .GREATER_OR_EQUAL, ms = true}
@@ -240,6 +248,8 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	g.pipe[.Shadow_Inst] = make_pipe(d)
 	d.vs, d.vsb, d.inst, d.pos_only = S_SHADOW_C, 2, false, false
 	g.pipe[.Shadow_Crowd] = make_pipe(d)
+	d.vs, d.vsb, d.verts, d.kit = S_SHADOW_K, 0, false, true
+	g.pipe[.Shadow_Kit] = make_pipe(d)
 	g.pipe[.Sky_Lut] = make_pipe({vs = S_FULL, fs = S_LUT, fu = 1, color = HDR})
 	g.pipe[.Ao] = make_pipe({vs = S_FULL, fs = S_AO, fsmp = 1, fu = 1, color = .R8G8_UNORM})
 	g.pipe[.Down] = make_pipe({vs = S_FULL, fs = S_DOWN, fsmp = 1, fu = 1, color = HDR})
@@ -252,18 +262,54 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	w := &world
 	g.land = tex_make(u32(w.w), u32(w.h), .R8G8B8A8_UNORM, {.SAMPLER})
 	tex_upload(g.land, w.land, u32(w.w), u32(w.h))
-	g.road = tex_make(u32(w.rw), u32(w.rh), .R8G8_UNORM, {.SAMPLER, .COLOR_TARGET}, 5)
-	tex_upload(g.road, w.road, u32(w.rw), u32(w.rh), true)
 	g.height = tex_make(u32(w.w), u32(w.h), ZF, {.SAMPLER})
 	tex_upload(g.height, mem.slice_data_cast([]u8, w.hgt), u32(w.w), u32(w.h))
 	water_make()
 }
 
-@(private = "file")
-noise_make :: proc() {
-	N :: 512
+// The town seen from above, for the shaders: distance to the road's edge and centre line, light of the street
+// lamps, and how much of the sky the buildings around take away. Needs the scenery, so it is made after it.
+town_map_build :: proc() {
+	w := &world
+	n := w.rw * w.rh
+	px := make([]u8, n * 4)
+	hid, tmp, glow := make([]f32, n), make([]f32, n), make([]f32, n)
+	defer { delete(px); delete(hid); delete(tmp); delete(glow) }
+	cell :: proc(v, o: f32) -> int { return int((v - o) / world.rcell) }
+	for &b, bi in w.bld {
+		_, _ = near_building(b.pts[0], 0)
+		lo, hi := bld_box[bi][0], bld_box[bi][1]
+		for j in max(cell(lo.y, w.z0), 0) ..= min(cell(hi.y, w.z0), w.rh - 1) do for i in max(cell(lo.x, w.x0), 0) ..= min(cell(hi.x, w.x0), w.rw - 1) {
+			if polygon_has(b.pts, {w.x0 + f32(i) * w.rcell, w.z0 + f32(j) * w.rcell}) do hid[j * w.rw + i] = 1
+		}
+	}
+	r := max(int(3.2 / w.rcell + .5), 1)
+	for _ in 0 ..< 2 { // two box blurs each way
+		for j in 0 ..< w.rh { s: f32; row := hid[j * w.rw:][:w.rw]; for i in 0 ..< w.rw + r { if i < w.rw do s += row[i]; if i > 2 * r do s -= row[i - 2 * r - 1]; if i >= r do tmp[j * w.rw + i - r] = s / f32(2 * r + 1) } }
+		sum := make([]f32, w.rw, context.temp_allocator)
+		for j in 0 ..< w.rh + r do for i in 0 ..< w.rw { if j < w.rh do sum[i] += tmp[j * w.rw + i]; if j > 2 * r do sum[i] -= tmp[(j - 2 * r - 1) * w.rw + i]; if j >= r do hid[(j - r) * w.rw + i] = sum[i] / f32(2 * r + 1) }
+	}
+	for l in lamps do if !l.always {
+		R := int(16 / w.rcell)
+		ci, cj := cell(l.pos.x, w.x0), cell(l.pos.z, w.z0)
+		for j in max(cj - R, 0) ..= min(cj + R, w.rh - 1) do for i in max(ci - R, 0) ..= min(ci + R, w.rw - 1) {
+			d := math.hypot(w.x0 + f32(i) * w.rcell - l.pos.x, w.z0 + f32(j) * w.rcell - l.pos.z)
+			glow[j * w.rw + i] += math.pow(1 + d * d / 22, -1.5) * smooth(16, 9, d)
+		}
+	}
+	for k in 0 ..< n { px[k * 4] = w.road[k * 2]; px[k * 4 + 1] = w.road[k * 2 + 1]; px[k * 4 + 2] = u8(min(glow[k], 1) * 255); px[k * 4 + 3] = u8(clamp(hid[k], 0, 1) * 255) }
+	gpu.road = tex_make(u32(w.rw), u32(w.rh), .R8G8B8A8_UNORM, {.SAMPLER, .COLOR_TARGET}, 5)
+	tex_upload(gpu.road, px, u32(w.rw), u32(w.rh), true)
+	lit, top := 0, f32(0)
+	for g in glow { if g > .1 do lit += 1; top = max(top, g) }
+	fmt.printfln("town map: %d x %d, %.2f m, %d lamps, %d cells lit, peak %.2f, roads %d, parked %d", w.rw, w.rh, w.rcell, len(lamps), lit, top, len(w.roads), len(parked))
+}
+
+NOISE_N :: 512
+noise_fill :: proc() {
+	N :: NOISE_N
 	px := make([]u8, N * N * 4)
-	defer delete(px)
+	noise_px = px
 	lat :: proc(x, y, per, seed: int) -> f32 { // periodic lattice value
 		h := u32((x %% per) * 374761393 + (y %% per) * 668265263 + seed * 1274126177)
 		h = (h ~ (h >> 13)) * 1274126177
@@ -296,6 +342,12 @@ noise_make :: proc() {
 		px[k + 2] = u8(clamp(1 - best * 1.1, 0, 1) * 255)
 		px[k + 3] = u8(id * 255)
 	}
+}
+@(private = "file")
+noise_make :: proc() {
+	noise_fill()
+	N :: u32(NOISE_N)
+	px := noise_px
 	gpu.noise = tex_make(N, N, .R8G8B8A8_UNORM, {.SAMPLER, .COLOR_TARGET}, mips_for(N, N))
 	tex_upload(gpu.noise, px, N, N, true)
 }
@@ -330,7 +382,7 @@ targets_resize :: proc(w, h: u32) {
 	}
 	g.ms_depth = tex_make(w, h, DEPTH, {.DEPTH_STENCIL_TARGET}, 1, g.msaa)
 	g.col, g.z = tex_make(w, h, HDR, {.COLOR_TARGET, .SAMPLER}), tex_make(w, h, ZF, {.COLOR_TARGET, .SAMPLER})
-	g.ao = tex_make(max(w / 2, 1), max(h / 2, 1), .R8G8_UNORM, {.COLOR_TARGET, .SAMPLER})
+	g.ao = tex_make(max(w / 2, 1), max(h / 2, 1), .R8G8B8A8_UNORM, {.COLOR_TARGET, .SAMPLER})
 	for &t, i in g.bloom do t = tex_make(max(w >> uint(i + 1), 1), max(h >> uint(i + 1), 1), HDR, {.COLOR_TARGET, .SAMPLER})
 }
 
@@ -411,6 +463,15 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 		gpu.drawn_tris += q.count / 3 * n
 		gpu.tris[gpu.tk] += q.count / 3 * n
 	}
+	draw_kits :: proc(p: ^sdl.GPURenderPass, pl: []vec4, eye: vec3, far: f32) {
+		b := sdl.GPUBufferBinding{buffer = gpu.kits}
+		sdl.BindGPUVertexBuffers(p, 0, &b, 1)
+		for &k in gpu.kit_cells do if box_dist(eye, k.lo, k.hi) < far && visible(pl, k.lo, k.hi) {
+			sdl.DrawGPUPrimitives(p, 30, k.rng.count, 0, k.rng.first)
+			gpu.drawn_tris += k.rng.count * 10
+			gpu.tris[gpu.tk] += k.rng.count * 10
+		}
+	}
 	still := Obj_U{model = translate(-v.pos), tint = 1}
 
 	// ---- shadow cascades, one quadrant each
@@ -458,6 +519,8 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 				sdl.BindGPUGraphicsPipeline(p, g.pipe[.Shadow_Crowd])
 				bind_geo(p)
 				crowd_render(p, true)
+				sdl.BindGPUGraphicsPipeline(p, g.pipe[.Shadow_Kit])
+				draw_kits(p, pl[:], v.pos, KIT_SHADOW_DIST)
 			}
 			g.tk = 3 + c
 			sdl.BindGPUGraphicsPipeline(p, g.pipe[.Shadow_Inst])
@@ -515,6 +578,9 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 		draw_range(p, k.rng[.Far])
 		if o.x < NEAR_DIST do draw_range(p, k.rng[.Near])
 	}
+	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Kit])
+	bind_env(p)
+	draw_kits(p, pl[:], v.pos, KIT_DIST)
 	g.tk = 8
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Inst])
 	bind_env(p)
@@ -523,8 +589,13 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 	sdl.BindGPUVertexBuffers(p, 1, &ib, 1)
 	for &k in g.trees do if visible(pl[:], k.lo, k.hi) {
 		dist := box_dist(v.pos, k.lo, k.hi)
-		lod := dist < 110 ? 0 : dist < 240 ? 1 : 3
+		lod := dist < 62 ? 0 : dist < 170 ? 1 : 3
 		for q, i in k.kind do draw_range(p, g.tree_mesh[i][lod].solid, q.count, q.first)
+	}
+	for &k in g.strew { // thinner with distance; what is left out has already shrunk
+		dist := box_dist(v.pos, k.lo, k.hi)
+		if dist > 70 || abs(v.pos.y - k.hi.y) > 60 || !visible(pl[:], k.lo, k.hi) do continue
+		for q, i in k.rng do if dist < STREWN_REACH[i] do draw_range(p, g.strewn[i].solid, u32(f32(q.count) * clamp(1.25 - dist / STREWN_REACH[i], .2, 1)), q.first)
 	}
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Sky])
 	bind_env(p)
@@ -564,7 +635,7 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 	}
 	s := f.truesun.xyz
 	sz := linalg.dot(s, fw)
-	au := [3]vec4{{tx, ty, 1 / f32(g.w), 1 / f32(g.h)}, {0.5 + 0.5 * linalg.dot(s, r) / max(sz, 0.01) / tx, 0.5 - 0.5 * linalg.dot(s, u) / max(sz, 0.01) / ty, sz > 0.05 && s.y > -0.02 ? 1 : 0, 0}, {}}
+	au := [3]vec4{{tx, ty, 1 / f32(g.w), 1 / f32(g.h)}, {0.5 + 0.5 * linalg.dot(s, r) / max(sz, 0.01) / tx, 0.5 - 0.5 * linalg.dot(s, u) / max(sz, 0.01) / ty, sz > 0.05 && s.y > -0.02 ? 1 : 0, 0}, {linalg.dot(f.sun.xyz, r), linalg.dot(f.sun.xyz, u), linalg.dot(f.sun.xyz, fw), v.cab ? 1 : 0}}
 	pass(cmd, g.ao, .Ao, g.z, g.s_near, &au, size_of(au))
 	// ---- bloom
 	for i in 0 ..< BLOOM_LEVELS {

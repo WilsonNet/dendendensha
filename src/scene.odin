@@ -70,7 +70,7 @@ env_step :: proc(f: ^Frame_U, dt: f32) {
 	}
 	// eye adaptation from the light that is available
 	lum := .23 + 1.2 * max(s.y, 0) * (1 - overcast * .55) + .55 * smooth(-.12, .12, s.y) * (1 - overcast * .3)
-	target := .74 / math.pow(lum, 1.05) * (1 + env.night * .55)
+	target := .88 / math.pow(lum, 1.05) * (1 + env.night * .55)
 	target = math.lerp(target, 1.9, env.dark)
 	if env.exposure == 0 do env.exposure = target
 	env.exposure = damp(env.exposure, target, 1.6, dt)
@@ -156,7 +156,7 @@ cam_step :: proc(dt: f32, move: vec3) {
 		want.y = max(want.y, ground(want.x, want.z) + 1.2)
 		for _ in 0 ..< 9 { if !blocked(want, mid) && !blocked(want, at(p, t.s)+ {0, 2.5, 0}) do break; want.y += 2.4; want.xz = linalg.lerp(want.xz, mid.xz, .07) } // climb over roofs
 		if cam.cut do cam.sm_pos = want
-		cam.sm_pos = damp3(cam.sm_pos, want, 3.2, dt)
+		cam.sm_pos = damp3(cam.sm_pos, want, blocked(cam.sm_pos, mid) ? 14 : 3.2, dt) // hurry out from behind a house
 		cam.sm_pos.y = max(cam.sm_pos.y, ground(cam.sm_pos.x, cam.sm_pos.z) + .8)
 		view.pos = cam.sm_pos
 		view.dir = linalg.normalize(mid - view.pos)
@@ -228,24 +228,44 @@ cam_step :: proc(dt: f32, move: vec3) {
 }
 
 // Is the sight line cut by a building or the ground?
+// Every building around has to be asked: a low one may stand within the bounds of a tall one.
+in_house :: proc(q: vec3) -> bool {
+	if len(bld_grid) == 0 do near_building(q.xz, 0)
+	k := [2]i32{i32(math.floor(q.x / 32)), i32(math.floor(q.z / 32))}
+	for j in k.y - 1 ..= k.y + 1 do for i in k.x - 1 ..= k.x + 1 do for bi in bld_grid[{i, j}] {
+		bd, e := &world.bld[bi], bld_box[bi]
+		if q.y < (bd.y0 + bd.y1) / 2 + bd.h + 2.6 && q.x > e[0].x - .4 && q.x < e[1].x + .4 && q.z > e[0].y - .4 && q.z < e[1].y + .4 do return true
+	}
+	return false
+}
 blocked :: proc(a, b: vec3) -> bool {
 	n := int(linalg.length(b - a) / 1.5) + 1
 	for i in 0 ..< n {
 		q := linalg.lerp(a, b, f32(i) / f32(n))
 		if i > 1 && i < n - 2 && ground(q.x, q.z) > q.y do return true
-		if bi, hit := near_building(q.xz, .4); hit { bd := &world.bld[bi]; if q.y < (bd.y0 + bd.y1) / 2 + bd.h + 1.6 do return true }
+		if in_house(q) do return true
 	}
 	return false
 }
 
 bld_grid: map[[2]i32][dynamic]int
+bld_box: [][2]vec2
 near_building :: proc(p: vec2, r: f32) -> (int, bool) {
-	if len(bld_grid) == 0 do for &b, i in world.bld { c: vec2; for q in b.pts do c += q; c /= f32(len(b.pts)); k := [2]i32{i32(math.floor(c.x / 32)), i32(math.floor(c.y / 32))}; if k not_in bld_grid do bld_grid[k] = make([dynamic]int); append(&bld_grid[k], i) }
+	if len(bld_grid) == 0 { // filed under every cell a building touches: some blocks are longer than two cells
+		bld_box = make([][2]vec2, len(world.bld))
+		for &b, i in world.bld {
+			lo, hi := b.pts[0], b.pts[0]
+			for q in b.pts { lo = linalg.min(lo, q); hi = linalg.max(hi, q) }
+			bld_box[i] = {lo, hi}
+			for z in i32(math.floor(lo.y / 32)) ..= i32(math.floor(hi.y / 32)) do for x in i32(math.floor(lo.x / 32)) ..= i32(math.floor(hi.x / 32)) {
+				if ([2]i32{x, z}) not_in bld_grid do bld_grid[{x, z}] = make([dynamic]int)
+				append(&bld_grid[{x, z}], i)
+			}
+		}
+	}
 	k := [2]i32{i32(math.floor(p.x / 32)), i32(math.floor(p.y / 32))}
 	for j in k.y - 1 ..= k.y + 1 do for i in k.x - 1 ..= k.x + 1 do for bi in bld_grid[{i, j}] {
-		b := &world.bld[bi]
-		lo, hi := b.pts[0], b.pts[0]
-		for q in b.pts { lo = linalg.min(lo, q); hi = linalg.max(hi, q) }
+		lo, hi := bld_box[bi][0], bld_box[bi][1]
 		if p.x > lo.x - r && p.x < hi.x + r && p.y > lo.y - r && p.y < hi.y + r do return bi, true
 	}
 	return -1, false
@@ -332,6 +352,10 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 		_ = w
 		a, z := ground(c.pos.x + c.fwd.x * l, c.pos.z + c.fwd.z * l), ground(c.pos.x - c.fwd.x * l, c.pos.z - c.fwd.z * l)
 		push_draw(M.vehicle[c.kind], frame_mat(c.pos, c.fwd + {0, clamp((a - z) / (2 * l), -.25, .25), 0}, {0, 1, 0}), c.tint)
+	}
+	for &c in parked do if abs(c.pos.x - eye.x) < 170 && abs(c.pos.z - eye.z) < 170 {
+		a, z := ground(c.pos.x + c.fwd.x * 1.3, c.pos.z + c.fwd.z * 1.3), ground(c.pos.x - c.fwd.x * 1.3, c.pos.z - c.fwd.z * 1.3)
+		push_draw(M.vehicle[c.kind], frame_mat(c.pos, c.fwd + {0, (a - z) / 2.6, 0}, {0, 1, 0}), c.tint)
 	}
 	crowd_gather(eye, lamp)
 	for i in 0 ..< 34 { // surfers waiting for a set off Shichirigahama and Koshigoe

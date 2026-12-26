@@ -15,6 +15,7 @@ Mat :: enum u8 {
 	Tactile, Sign, Light, Enamel, Wood, Shop, Metal, Car_Paint, Interior, Grass, Paving,
 	Panel, Brushed, Cloth, Planks, Under,
 	Skin, Garment, Hair,
+	Wall, Window, Block, Turf, Stone, Rolled, Fan,
 }
 
 Vertex :: struct {

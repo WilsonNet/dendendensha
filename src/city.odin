@@ -5,6 +5,7 @@ import "core:fmt"
 import "core:math"
 import "core:math/linalg"
 
+TREE_CELL :: f32(56) // detail is chosen per cell
 chunk_builders: map[[2]i32]^[Layer]Builder
 tree_inst: map[[2]i32]^[3][dynamic]Instance
 wire_list: map[[2]i32]^[dynamic]Wire
@@ -39,7 +40,7 @@ span :: proc(a, b: vec3, sag: f32, r: f32 = 0.008, n := 6) {
 	}
 }
 plant :: proc(p: vec3, scale: f32, kind: int, r: ^Rng) {
-	k := ckey(p.x, p.z)
+	k := [2]i32{i32(math.floor(p.x / TREE_CELL)), i32(math.floor(p.z / TREE_CELL))}
 	t, ok := tree_inst[k]
 	if !ok { t = new([3][dynamic]Instance); tree_inst[k] = t }
 	append(&t[kind], Instance{{p.x, p.y, p.z, scale}, {rnd(r) * math.TAU, rr(r, 0.85, 1.25), rnd(r), rnd(r) * 6}})
@@ -83,7 +84,8 @@ terrain_build :: proc() {
 		base := u32(len(b.v))
 		for j in 0 ..= n do for i in 0 ..= n {
 			nn := linalg.normalize(vec3{H(hs, n, i - 1, j) - H(hs, n, i + 1, j), 2 * st, H(hs, n, i, j - 1) - H(hs, n, i, j + 1)})
-			vert(b, {ox + f32(i) * st, H(hs, n, i, j), oz + f32(j) * st}, nn)
+			q := vec2{ox + f32(i) * st, oz + f32(j) * st}
+			vert(b, {q.x, H(hs, n, i, j), q.y}, nn)
 		}
 		for j in 0 ..< n do for i in 0 ..< n {
 			if near { // leave the tunnel mouths open
@@ -147,13 +149,13 @@ garden :: proc(r: ^Rng, ax, ay, lo, hi: vec2, wall: vec3) {
 			if abs(ya - yc) > 1.2 do continue
 			if kind < .46 {
 				b := cb({a.x, 0, a.y})
-				pen(b, .Concrete, {.66, .65, .62}, .85)
-				h: f32 = 1.15
+				pen(b, .Block, {.60, .59, .56}, .85)
+				h: f32 = 1.2
 				d := linalg.normalize0(c - a)
 				s := vec3{-d.y, 0, d.x} * .06
 				a0, c0 := vec3{a.x, ya - .4, a.y}, vec3{c.x, yc - .4, c.y}
 				a1, c1 := vec3{a.x, ya + h, a.y}, vec3{c.x, yc + h, c.y}
-				quad(b, a0 - s, c0 - s, c1 - s, a1 - s); quad(b, c0 + s, a0 + s, a1 + s, c1 + s); quad(b, a1 - s, c1 - s, c1 + s, a1 + s)
+				quad(b, a0 - s, c0 - s, c1 - s, a1 - s); quad(b, c0 + s, a0 + s, a1 + s, c1 + s); pen(b, .Concrete, {.62, .61, .58}, .85); box_line(b, a1 + {0, .03, 0}, c1 + {0, .03, 0}, .085)
 			} else do for t in ([]f32{.25, .75}) { m := linalg.lerp(a, c, t); plant({m.x, ground(m.x, m.y) - .15, m.y}, rr(r, 1.25, 1.6), 2, r) }
 		}
 	}
@@ -175,7 +177,8 @@ garden :: proc(r: ^Rng, ax, ay, lo, hi: vec2, wall: vec3) {
 buildings_build :: proc() {
 	tris := make([dynamic][3]int)
 	defer delete(tris)
-	for &bd in world.bld {
+	dressed := 0
+	for &bd, bi in world.bld {
 		r := Rng{bd.seed * 2654435761 | 1}
 		rnd(&r); rnd(&r)
 		c: vec2
@@ -212,11 +215,18 @@ buildings_build :: proc() {
 		if kind == 1 do wall = linalg.lerp(wall, vec3{.88, .87, .84}, 0.6)
 		if kind == 3 do wall = {.80, .74, .64}
 		pen(b, kind == 1 ? .Apartment : kind == 2 ? .Shop : .House, wall, rnd(&r), kind == 3 ? 0 : floors)
-		foot := bd.y0 - 1.2
-		for i in 0 ..< n {
-			p, q := bd.pts[i], bd.pts[(i + 1) % n]
-			l := linalg.length(q - p)
-			quad(b, {p.x, foot, p.y}, {q.x, foot, q.y}, {q.x, base + h, q.y}, {p.x, base + h, p.y}, {0, foot - base}, {l, h})
+		reach := max(sz.x, sz.y) / 2
+		detailed := line_dist(c) - reach < FACADE_DIST
+		if detailed {
+			facade_build(bi, &bd, wall, kind, int(floors), base, h, area, proc(p: vec2) -> f32 { e, _ := road_sample(p.x, p.y); return e })
+			dressed += 1
+		} else {
+			foot := bd.y0 - 1.2
+			for i in 0 ..< n {
+				p, q := bd.pts[i], bd.pts[(i + 1) % n]
+				l := linalg.length(q - p)
+				quad(b, {p.x, foot, p.y}, {q.x, foot, q.y}, {q.x, base + h, q.y}, {p.x, base + h, p.y}, {0, foot - base}, {l, h})
+			}
 		}
 		at2 :: proc(ax, ay: vec2, u, v, y: f32) -> vec3 { p := ax * u + ay * v; return {p.x, y, p.y} }
 		pitched := boxy && (kind == 3 || (floors <= 3 && kind != 1 && min(sz.x, sz.y) < 14 && rnd(&r) < 0.88))
@@ -247,7 +257,7 @@ buildings_build :: proc() {
 					tri(b, i0, i1, i2)
 				}
 			} else {
-				pen(b, .Plain, wall * 0.95, 0.8)
+				pen(b, detailed ? .Wall : .Plain, wall * 0.95, detailed ? .5 : 0.8, detailed ? u8(Cladding.Stucco) : 0)
 				for e in 0 ..< 2 {
 					u := e == 0 ? u0 : u1
 					p0, p1, t := at2(X, Y, u, v0, base + h - 0.3), at2(X, Y, u, v1, base + h - 0.3), at2(X, Y, u, mid, base + h + (rise - o * 0.4) * 0.97)
@@ -255,6 +265,7 @@ buildings_build :: proc() {
 					tri(b, vert(b, p0, nn), vert(b, p1, nn), vert(b, t, nn))
 				}
 			}
+			if detailed do roof_dress(&r, cb({c.x, 0, c.y}, .Near), b, a, bb, cc, d, r0, r1, wall, kind == 3)
 			pen(b, .Plain, col * 0.75, 0.6) // eaves and ridge
 			box_line(b, a, bb, 0.10); box_line(b, cc, d, 0.10); box_line(b, r0, r1, 0.16)
 			if hip { box_line(b, a, r0, 0.09); box_line(b, d, r0, 0.09); box_line(b, bb, r1, 0.09); box_line(b, cc, r1, 0.09) } else { box_line(b, a, r0, 0.07); box_line(b, d, r0, 0.07); box_line(b, bb, r1, 0.07); box_line(b, cc, r1, 0.07) }
@@ -286,6 +297,7 @@ buildings_build :: proc() {
 			if td, _, ok := near_track(q.x, q.z); !ok || td > 2.6 do sign_board(nb, fmt.tprintf("shop%d", int(rnd(&r) * f32(len(SHOPS)))), q, {-dir.y, 0, dir.x}, 0.55, 1.75, 0.9)
 		}
 	}
+	fmt.printfln("facades: %d of %d buildings modelled", dressed, len(world.bld))
 }
 box_line :: proc(b: ^Builder, p, q: vec3, r: f32) {
 	d := linalg.normalize0(q - p)
@@ -351,7 +363,7 @@ tree_meshes :: proc(b: ^Builder) -> (out: [3][4]Mesh) { // kind, lod (2 = near s
 		m0 := u32(len(b.i))
 		pen(b, .Foliage, .55, 0, 0, false, .8)
 		q := [3][2][2]vec3{{{{.05, .64, .03}, {.36, .30, .33}}, {{-.10, .50, -.08}, {.27, .22, .30}}}, {{{.08, .60, .02}, {.31, .12, .29}}, {{.12, .80, 0}, {.20, .10, .19}}}, {{{0, .34, 0}, {.44, .38, .42}}, {{.18, .24, .10}, {.32, .26, .34}}}}
-		for e in q[kind] do sphere(b, e[0], e[1], 7, 4, true)
+		for e in q[kind] do sphere(b, e[0], e[1], 6, 3, true)
 		out[kind][3] = {solid = {m0, u32(len(b.i)) - m0}, r = 1.2}
 	}
 	return
@@ -369,7 +381,14 @@ trees_build :: proc() {
 	}
 }
 
+poles: map[[2]i32][dynamic]vec2 // by 32 m cells, to keep them apart
+pole_near :: proc(p: vec2, r: f32) -> bool {
+	k := [2]i32{i32(math.floor(p.x / 32)), i32(math.floor(p.y / 32))}
+	for j in k.y - 1 ..= k.y + 1 do for i in k.x - 1 ..= k.x + 1 do for q in poles[{i, j}] do if linalg.length(q - p) < r do return true
+	return false
+}
 utility_pole :: proc(p, along: vec3, tall: f32, transformer: bool) {
+	{ k := [2]i32{i32(math.floor(p.x / 32)), i32(math.floor(p.z / 32))}; if k not_in poles do poles[k] = make([dynamic]vec2); append(&poles[k], p.xz) }
 	b := cb(p)
 	pen(b, .Concrete, {.72, .71, .68}, 0.8)
 	tube(b, p - {0, 0.5, 0}, p + {0, tall, 0}, 0.17, 0.11, 8)
@@ -405,7 +424,7 @@ streets_build :: proc() {
 				p := vec3{q.x, ground(q.x, q.y), q.y}
 				al := vec3{d.x, 0, d.y}
 				utility_pole(p, al, tall, n % 3 == 1)
-				if n % 2 == 0 { // street lamp
+				{ // street lamp
 					bl := cb(p)
 					s := right_of(al)
 					pen(bl, .Metal, {.6, .6, .6}, .5); box_line(bl, p + {0, 5.2, 0}, p - s * 1.3 + {0, 5.6, 0}, .03)
@@ -426,6 +445,54 @@ streets_build :: proc() {
 			acc -= l
 		}
 	}
+}
+// Side streets are only known as a distance map. Poles go up along their edges, a good span apart, and are
+// wired to their neighbours down the same street.
+lanes_build :: proc() {
+	r := Rng{777}
+	w := &world
+	Post :: struct { p, along: vec3, tall: f32 }
+	posts: [dynamic]Post
+	defer delete(posts)
+	for j in 2 ..< w.rh - 2 do for i in 2 ..< w.rw - 2 {
+		e := (f32(w.road[(j * w.rw + i) * 2]) - 128) / 16
+		if e < .30 || e > .95 do continue
+		q := vec2{w.x0 + (f32(i) + .5) * w.rcell, w.z0 + (f32(j) + .5) * w.rcell}
+		if pole_near(q, 27) do continue
+		if line_dist(q) > 240 do continue
+		gx0, _ := road_sample(q.x - 2, q.y); gx1, _ := road_sample(q.x + 2, q.y); gz0, _ := road_sample(q.x, q.y - 2); gz1, _ := road_sample(q.x, q.y + 2)
+		g := vec2{gx1 - gx0, gz1 - gz0}
+		if linalg.length(g) < 1.5 do continue // a corner or a stub
+		g = linalg.normalize(g)
+		if in_building(q) || dem(q.x, q.y) < 1.5 do continue
+		if d, _, ok := near_track(q.x, q.y); ok && d < 5 do continue
+		p := vec3{q.x, ground(q.x, q.y), q.y}
+		al := vec3{-g.y, 0, g.x}
+		tall := rr(&r, 8.6, 9.8)
+		utility_pole(p, al, tall, rnd(&r) < .3)
+		out := vec3{-g.x, 0, -g.y}
+		b := cb(p)
+		pen(b, .Metal, {.6, .6, .6}, .5); box_line(b, p + {0, 4.7, 0}, p + out * .9 + {0, 5.0, 0}, .025)
+		pen(b, .Light, {.92, .96, 1}, .6); box(b, p + out * 1.0 + {0, 4.95, 0}, {.10, .04, .10})
+		append(&lamps, Lamp{p + out * 1.0 + {0, 4.8, 0}, {.96, .93, .84}, 13, false})
+		append(&posts, Post{p, al, tall})
+	}
+	for a, i in posts do for sg in ([]f32{-1, 1}) { // the next pole along the street, each way
+		best, bj := f32(46), -1
+		for b, j in posts {
+			if j == i || abs(b.p.x - a.p.x) > 46 || abs(b.p.z - a.p.z) > 46 do continue
+			d := b.p - a.p; l := linalg.length(d)
+			if l < best && linalg.dot(d / l, a.along) * sg > .86 { best = l; bj = j }
+		}
+		if bj <= i do continue
+		b := posts[bj]
+		s0, s1 := right_of(a.along), right_of(b.along)
+		if linalg.dot(s0, s1) < 0 do s1 = -s1
+		if m, _ := road_sample((a.p.x + b.p.x) / 2, (a.p.z + b.p.z) / 2); m > 2.5 do continue
+		for x in ([]f32{-.85, -.3, .85}) do span(a.p + s0 * x + {0, a.tall - .08, 0}, b.p + s1 * x + {0, b.tall - .08, 0}, .5, .008, 5)
+		span(a.p + {0, a.tall - 2.6, 0}, b.p + {0, b.tall - 2.6, 0}, .6, .020, 5); span(a.p + {0, a.tall - 3.1, 0}, b.p + {0, b.tall - 3.1, 0}, .7, .015, 5)
+	}
+	fmt.printfln("lanes: %d poles", len(posts))
 }
 bridge_deck :: proc(o: ^Road) {
 	n := len(o.pts)

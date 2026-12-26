@@ -46,6 +46,15 @@ repository for modelling, texturing, baking light and animating in code.
 The tools are not set in stone: `forge`, the renderer, the crowd and `vinland-ui` keep evolving with the game.
 See [AGENTS.md](AGENTS.md) for how.
 
+## The scenery
+
+Terrain, roads, building outlines and trees come from the baked map; what stands on them is modelled at start-up.
+Buildings within 90 m of the line (`src/facade.odin`) get cladding, sash windows with rooms behind them, balconies,
+laundry, shop fronts, gutters and air conditioners. Their parts are instanced boxes of 32 bytes (`src/kit.odin`);
+as plain meshes they needed 1.9 GB. `src/scatter.odin` strews grass, loose stones and rail fastenings, and a map of
+the town (`town_map_build`) gives the shaders lamplight and the shade between houses. House styles, parked cars, side
+street poles and lamps are invented, not surveyed.
+
 ## The crowd
 
 Up to 720 people live near the camera, each an agent with its own body, clothes, manner and errands

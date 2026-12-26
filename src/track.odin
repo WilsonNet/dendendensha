@@ -112,8 +112,8 @@ lay :: proc(p: ^Path, id: int) {
 			if i % 16 < STEP { g := min(ground(a.x, a.z), dem(a.x, a.z)); pen(f, .Concrete, {.70, .69, .66}, .8); if a.y - g > 2.2 { m4 := frame_mat({a.x, 0, a.z}, p.t[i], {0, 1, 0}); f.xf = m4; box2(f, {-1.6, g - 3, -.6}, {1.6, a.y - 1.5, .6}); f.xf = 1 } }
 		case .Viaduct, .Ground, .Tunnel:
 			pen(f, .Ballast, 1)
-			strip(f, a, b, ra, rb, -1.5, -.16, 1.5, -.16, s0, s1)
-			strip(f, a, b, ra, rb, -2.45, -.64, -1.5, -.16, s0, s1); strip(f, a, b, ra, rb, 1.5, -.16, 2.45, -.64, s0, s1)
+			strip(f, a, b, ra, rb, -1.5, -.15, 1.5, -.15, s0, s1)
+			strip(f, a, b, ra, rb, -2.45, -.64, -1.5, -.15, s0, s1); strip(f, a, b, ra, rb, 1.5, -.15, 2.45, -.64, s0, s1)
 			if k == .Viaduct {
 				pen(f, .Concrete, {.76, .75, .71}, .8)
 				strip(f, a, b, ra, rb, -2.7, -.6, 2.7, -.6, s0, s1); strip(f, a, b, ra, rb, -2.7, -1.5, 2.7, -1.5, s0, s1)
@@ -139,7 +139,7 @@ lay :: proc(p: ^Path, id: int) {
 		forge.pen_dim = p.kind[i] == .Tunnel ? .05 : 1
 		m := cb(p.p[i], .Near)
 		conc := hash1(i / 180 + id * 50) < 0.45 && abs(p.curv[i]) < 0.004
-		if conc do pen(m, .Concrete, {.70, .69, .65}, .8); else do pen(m, .Sleeper, {.42 + rnd(&r) * .08, .35, .29}, .9)
+		if conc do pen(m, .Concrete, {.70, .69, .65}, .8); else do pen(m, .Sleeper, {.40 + rnd(&r) * .07, .355, .315}, .9)
 		m.xf = frame_mat(at(p, s) + {0, -.205 + rnd(&r) * .01, 0}, tan_at(p, s), {0, 1, 0}) * rot_y(rr(&r, -.02, .02))
 		box(m, 0, {conc ? 1.0 : 1.06, .068, .10}, false)
 		m.xf = 1
@@ -234,7 +234,7 @@ catenary_build :: proc() {
 					for g in ([]f32{-1, 1}) { b := q + r * 4.9 * g; b.y = ground(b.x, b.z); pen(m, .Concrete, {.70, .69, .66}, .8); tube(m, b - {0, .4, 0}, b + {0, 7.4, 0}, .15, .10, 8); span(b + {0, 6.3, 0}, w + {0, .75, 0}, .12, .008, 3) }
 				} else {
 					b := q + r * off * side
-					yb := st >= 0 && off > 3 ? q.y - 1 : k == .Viaduct || k == .Bridge ? q.y - .6 : ground(b.x, b.z) - .4
+					yb := st >= 0 && off > 3 ? q.y - 1 : k == .Viaduct ? q.y - .6 : k == .Bridge ? min(ground(b.x, b.z), dem(b.x, b.z)) - .5 : ground(b.x, b.z) - .4
 					top := q.y + 6.9
 					if (i / 90) % 3 == 0 { pen(m, .Metal, {.50, .52, .50}, .6); for h in ([]f32{-.13, .13}) do box_line(m, {b.x, yb, b.z} + t * h, {b.x, top, b.z} + t * h, .035); for y := yb + .3; y < top - .4; y += .7 do box_line(m, vec3{b.x, y, b.z} - t * .13, vec3{b.x, y + .35, b.z} + t * .13, .015) } else { pen(m, .Concrete, {.71, .70, .67}, .8); tube(m, {b.x, yb, b.z}, {b.x, top, b.z}, .155, .10, 8) }
 					pen(m, .Metal, {.48, .50, .50}, .6)

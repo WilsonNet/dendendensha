@@ -188,3 +188,20 @@ crowd_flows :: proc(t: ^testing.T) {
 	testing.expect(t, longest < 6, "nobody walks on the spot")
 	testing.expect(t, near < 25, "people keep their distance")
 }
+
+// The scenery has to fit beside a desktop in 2 GB of video memory, and the town has to be lit and furnished.
+@(test)
+scenery_budget :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	signs_build()
+	noise_fill()
+	terrain_build(); buildings_build(); track_build(); streets_build(); lanes_build(); scatter_build()
+	verts, boxes := 0, 0
+	for _, c in chunk_builders do for b in c do verts += len(b.v)
+	for _, l in kit_cells do boxes += len(l)
+	fmt.printfln("scenery: %.2fM vertices, %.2fM boxes, %d lamps, %d parked cars", f32(verts) / 1e6, f32(boxes) / 1e6, len(lamps), len(parked))
+	testing.expect(t, verts < 9_000_000, "vertices")
+	testing.expect(t, boxes > 500_000 && boxes < 2_500_000, "boxes")
+	testing.expect(t, len(lamps) > 2000 && len(parked) > 200, "lamps and cars")
+	for c in parked { d, _, ok := near_track(c.pos.x, c.pos.z); testing.expect(t, !ok || d > 2.6, "a car stands on the track") }
+}

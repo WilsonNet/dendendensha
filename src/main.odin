@@ -76,6 +76,7 @@ flatten :: proc() {
 	all := builder_make()
 	defer builder_free(&all)
 	g.tree_mesh = tree_meshes(&all)
+	g.strewn = scatter_meshes(&all)
 	models_build(&all)
 	for k, c in chunk_builders {
 		ch := Chunk{lo = 1e9, hi = -1e9}
@@ -108,6 +109,8 @@ flatten :: proc() {
 		}
 		append(&g.trees, tc)
 	}
+	scatter_flatten(&inst)
+	kit_flatten()
 	g.inst = buf_make(raw_data(inst), len(inst) * size_of(Instance), {.VERTEX})
 	ws := make([dynamic]Wire)
 	defer delete(ws)
@@ -171,7 +174,7 @@ main :: proc() {
 	terrain_build(); stage(&t0, "terrain")
 	buildings_build(); stage(&t0, "buildings")
 	track_build(); stage(&t0, "track")
-	streets_build(); landmarks_build(); trees_build(); stage(&t0, "scenery")
+	streets_build(); lanes_build(); landmarks_build(); trees_build(); scatter_build(); town_map_build(); stage(&t0, "scenery")
 	flatten(); stage(&t0, "upload")
 	signals_init()
 	traffic_init()

@@ -67,7 +67,7 @@ vec3 shade(Surf s, vec3 rel, float dist, vec3 gn) {
     c += alb * key * s.trans * (sat(dot(-s.n, sun.xyz)) * .7 + pow(sat(dot(-v, sun.xyz)), 6.0) * 1.4);
     // sky light + a bounce from sunlit ground
     vec3 amb = skyLod(normalize(s.n + vec3(0, .35, 0)), 5.0) * 1.05;
-    amb = mix(amb, vec3(dot(amb, vec3(.2126, .7152, .0722))) * vec3(1.0, .98, .95), .42) * 1.12;   // shade keeps some warmth from surroundings
+    amb = mix(amb, vec3(dot(amb, vec3(.2126, .7152, .0722))) * vec3(1.0, .98, .95), .55) * 1.45;   // shade keeps some warmth from surroundings
     vec3 bounce = (suncol.rgb * max(sun.y, 0.0) * .28 + skyLod(vec3(0, 1, 0), 5.0) * .22) * (.5 - .5 * s.n.y);
     vec3 r = reflect(-v, s.n); float nv = max(dot(s.n, v), .0);
     vec3 F = f0 + (max(vec3(1.0 - s.rough), f0) - f0) * pow(1.0 - nv, 5.0);

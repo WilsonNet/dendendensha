@@ -21,13 +21,14 @@ void main() {
         p = clamp(uv - off * .10, 0.0, 1.0);
     }
     vec3 c = textureLod(tCol, p, 0.0).rgb;
-    vec2 a2 = vec2(0); float ws = 0.0; vec2 hp = px * 2.0; float z0 = textureLod(tZ, p, 0.0).r, ao = 0.0, ray = 0.0;
-    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 s = p + vec2(x, y) * hp; float z = textureLod(tZ, s, 0.0).r, k = exp(-abs(z - z0) / (z0 * .02 + .02)); vec2 t = textureLod(tAO, s, 0.0).rg; ao += t.r * k; ray += t.g; ws += k; }
-    ao /= max(ws, 1e-3); ray /= 9.0; c *= mix(1.0, ao, .85);
+    vec2 a2 = vec2(0); float ws = 0.0; vec2 hp = px * 2.0; float z0 = textureLod(tZ, p, 0.0).r, ao = 0.0, ray = 0.0, con = 0.0;
+    for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 s = p + vec2(x, y) * hp; float z = textureLod(tZ, s, 0.0).r, k = exp(-abs(z - z0) / (z0 * .02 + .02)); vec3 t = textureLod(tAO, s, 0.0).rgb; ao += t.r * k; con += t.b * k; ray += t.g; ws += k; }
+    ao /= max(ws, 1e-3); con /= max(ws, 1e-3); ray /= 9.0; c *= mix(1.0, ao, .90);
+    c *= 1.0 - (1.0 - con) * .48 * smoothstep(.0, .6, max(suncol.r, suncol.g)) * (1.0 - headd.w);
     // light sharpening keeps wires and ballast crisp after the resolve
     vec3 nb = (textureLod(tCol, p + vec2(px.x, 0), 0.).rgb + textureLod(tCol, p - vec2(px.x, 0), 0.).rgb + textureLod(tCol, p + vec2(0, px.y), 0.).rgb + textureLod(tCol, p - vec2(0, px.y), 0.).rgb) * .25; c = max(c + clamp((c - nb) * .22, -c * .25, c * .25), 0.0);
     c += suncol.rgb * ray * .16 * (1.0 - headd.w) * (1.0 - suncol.w); c *= fwd.w;
-    c += textureLod(tBloom, p, 0.0).rgb * .16; c += drops * .015;
+    c += textureLod(tBloom, p, 0.0).rgb * .10; c += drops * .015;
     c = agx(c); c = clamp(c * 1.10, 0.0, 1.0); c = mix(c, c * c * (3.0 - 2.0 * c), .30); float l = dot(c, vec3(.2126, .7152, .0722)); c = mix(vec3(l), c, q.w);
     vec2 v = uv - .5; c *= 1.0 - dot(v, v) * .38; c += (h12(gl_FragCoord.xy + fract(cam.w) * 91.0) - .5) * .012; o = vec4(max(c * q.z, 0.0), 1);
 }
