@@ -14,6 +14,7 @@ Mat :: enum u8 {
 	Plain = 0, Terrain, House, Apartment, Tile, Sheet, Ballast, Sleeper, Rail, Concrete, Asphalt, Brick, Glass, Foliage,
 	Tactile, Sign, Light, Enamel, Wood, Shop, Metal, Car_Paint, Interior, Grass, Paving,
 	Panel, Brushed, Cloth, Planks, Under,
+	Skin, Garment, Hair,
 }
 
 Vertex :: struct {
@@ -204,3 +205,4 @@ rr :: proc(r: ^Rng, lo, hi: f32) -> f32 { return lo + (hi - lo) * rnd(r) }
 hash1 :: proc(i: int) -> f32 { r := Rng{u32(i) * 2654435761 + 12345}; rnd(&r); rnd(&r); return rnd(&r) }
 smooth :: proc(a, b, x: f32) -> f32 { t := clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t) }
 damp :: proc(a, b, k, dt: f32) -> f32 { return b + (a - b) * math.exp(-k * dt) }
+pick :: proc(q: int, a, b, c: $T) -> T { return q == 0 ? a : q == 1 ? b : c } // by level of detail

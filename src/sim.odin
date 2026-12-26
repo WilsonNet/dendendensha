@@ -111,7 +111,7 @@ sim_start :: proc(st: int, dir: f32, hour: f64, liv, sets: int) {
 	clear(&duty.results)
 	duty = Duty{results = duty.results, served = st}
 	for &c in world.cross { c.ring = false; c.open = 1 }
-	people_reset()
+	crowd_reset()
 }
 
 @(private = "file")
@@ -510,69 +510,3 @@ traffic_step :: proc(dt: f32, eye: vec3, density: f32) {
 	}
 }
 damp3 :: proc(a, b: vec3, k, dt: f32) -> vec3 { return b + (a - b) * math.exp(-k * dt) }
-
-// ---- passengers
-Walker :: struct { pos, to, face: vec3, t, speed: f32, kind: int, tint: vec3, alive: bool }
-spot_full: []f32 // seconds until the spot is occupied again; 0 = someone waits here
-walkers: [90]Walker
-@(private = "file") was_open: [6]bool
-CLOTH := [?]vec3{{.92, .92, .90}, {.20, .26, .42}, {.72, .20, .20}, {.88, .74, .34}, {.36, .48, .38}, {.62, .72, .82}, {.86, .62, .62}, {.16, .16, .18}, {.55, .42, .55}}
-
-people_reset :: proc() {
-	if spot_full == nil do spot_full = make([]f32, len(wait_spots))
-	for &s, i in spot_full do s = hash1(i * 3) < .6 ? 0 : hash1(i * 5) * 200
-	walkers = {}
-	was_open = {}
-}
-door_world :: proc(t: ^Train, k: int) -> (p: vec3) { // k-th doorway on the open side
-	b: [4]Body; g: [6]mat4
-	train_bodies(t, &b, &g)
-	i := (k / 2) %% (t.sets * 2)
-	z: f32 = k % 2 == 0 ? 2.62 : 9.17
-	left := t.side * t.dir > 0 ? f32(-1) : 1 // +x is the left of travel
-	if b[i].flip do left = -left
-	q := b[i].m * vec4{left * 1.5, FLOOR, z, 1}
-	return q.xyz
-}
-people_step :: proc(dt: f32) {
-	for &s in spot_full do s = max(s - dt, 0)
-	for &t, ti in trains {
-		open := t.doors > .85
-		if open && !was_open[ti] {
-			for w, i in wait_spots {
-				if w.st != t.next || spot_full[i] > 0 do continue
-				if w.up != (t.dir < 0) && len(plats) > 0 && (w.st == 3 || w.st == 5 || w.st == 9 || w.st == 11) do continue
-				best := vec3{}
-				bd: f32 = 1e9
-				for k in 0 ..< t.sets * 4 { q := door_world(&t, k); d := linalg.length(q.xz - w.pos.xz); if d < bd { bd = d; best = q } }
-				if bd > 9 do continue
-				spot_full[i] = 60 + hash1(i + int(clock)) * 500
-				spawn_walker(w.pos, best, i, .5 + hash1(i) * 2.5)
-			}
-			for k in 0 ..< t.sets * 4 do for j in 0 ..< 2 { // alighting
-				q := door_world(&t, k)
-				if hash1(k * 7 + j + int(clock)) < .35 do continue
-				o := q + linalg.normalize(vec3{q.x - at(path_of(&t), t.s).x, 0, 0} + {0, 0, .01}) * 0
-				p := path_of(&t)
-				_ = p
-				out := o - tan_at(path_of(&t), t.s) * (6 + hash1(k + j * 3) * 14) + right_of(tan_at(path_of(&t), t.s)) * t.side * 1.1
-				spawn_walker(o, out, k * 5 + j + int(clock) % 100, hash1(k * 3 + j) * 1.5)
-			}
-		}
-		was_open[ti] = open
-	}
-	for &w in walkers do if w.alive {
-		w.t -= dt
-		if w.t > 0 do continue
-		d := w.to - w.pos
-		d.y = 0
-		l := linalg.length(d)
-		if l < .15 { w.alive = false; continue }
-		w.face = d / l
-		w.pos += w.face * min(w.speed * dt, l)
-	}
-}
-@(private = "file")
-spawn_walker :: proc(a, b: vec3, seed: int, delay: f32) {
-	for &w in walkers do if !w.alive { w = {a, {b.x, a.y, b.z}, linalg.normalize(b - a + .001), delay, 1.1 + hash1(seed) * .4, seed % 4, CLOTH[seed * 7 % len(CLOTH)], true}; return }
-}

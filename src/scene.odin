@@ -261,7 +261,6 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 		n, ng := train_bodies(&t, &b, &bg)
 		if linalg.length(b[0].m[3].xyz - eye) > 1500 do continue
 		gap := linalg.length(b[0].m[3].xyz - eye)
-		detail := gap < 180
 		cm := &M.car[t.liv]
 		single := LIVERIES[t.liv].style == 3
 		near := false
@@ -290,13 +289,6 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 				sway := math.sin(env.time * (3.1 + h) + h * 20) * .05 * min(t.v / 8, 1)
 				push_draw(M.strap, b[k].m * translate({sx * .70, 2.92, z}) * rot_x(clamp(t.a * .09, -.2, .2) + sway) * rot_z(sway * 1.3), 1, plain, false)
 			}
-			if detail do for i in 0 ..< 11 { // passengers on board
-				h := hash1(ti * 100 + k * 17 + i * 3 + t.next * 7 * (i % 2))
-				if h < .42 do continue
-				sx: f32 = i % 2 == 0 ? 1 : -1
-				z := i < 9 ? 3.7 + f32(i) * .52 : 1.2 + f32(i - 9) * .3
-				push_draw(close ? M.seated[int(h * 40) % 4] : M.person[int(h * 40) % 4], b[k].m * translate({sx * .90, FLOOR + (close ? f32(.47) : -.44), z}) * rot_y(sx > 0 ? -math.PI / 2 : math.PI / 2), CLOTH[int(h * 90) % len(CLOTH)] , par, false)
-			}
 		}
 		for k in 0 ..< ng {
 			push_draw(M.bogie, bg[k], 1)
@@ -310,7 +302,6 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 			if incab || near do cab_rig_draw(m, lamp, incab)
 			wv := front_windows(LIVERIES[t.liv].style)[0].v0 - .035
 			push_draw(M.wiper, m * translate({0, wv, CAR_L + .032 - LIVERIES[t.liv].rake * (wv - 1.9)}) * rot_x(-LIVERIES[t.liv].rake) * rot_z(-view.wiper * .8), 1, par, incab)
-			push_draw(M.person[0], m * translate({CAB_X, FLOOR - .28, CAR_L - 1.40}) * scale_m(cam.mode == .Cab ? 0.001 : 1), {.16, .18, .30}, par, false)
 			// headlights
 			o := b[0].m * vec4{0, 1.55, CAR_L + .2, 1}
 			fr := o.xyz - eye
@@ -342,16 +333,7 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 		a, z := ground(c.pos.x + c.fwd.x * l, c.pos.z + c.fwd.z * l), ground(c.pos.x - c.fwd.x * l, c.pos.z - c.fwd.z * l)
 		push_draw(M.vehicle[c.kind], frame_mat(c.pos, c.fwd + {0, clamp((a - z) / (2 * l), -.25, .25), 0}, {0, 1, 0}), c.tint)
 	}
-	for w, i in wait_spots {
-		if spot_full[i] > 0 || linalg.length(w.pos - eye) > 260 do continue
-		h := hash1(i * 11)
-		y := math.atan2(w.face.x, w.face.z) + (h - .5) * 1.4 + math.sin(env.time * .3 + h * 20) * .15
-		push_draw(M.person[int(h * 77) % 4], translate(w.pos) * rot_y(y) * scale_m(.93 + h * .12), CLOTH[int(h * 131) % len(CLOTH)])
-	}
-	for &w in walkers do if w.alive && w.t < .1 {
-		y := math.atan2(w.face.x, w.face.z)
-		push_draw(M.person[w.kind], translate(w.pos + {0, abs(math.sin(env.time * 7 + w.speed * 30)) * .035, 0}) * rot_y(y + math.sin(env.time * 7) * .06), w.tint)
-	}
+	crowd_gather(eye, lamp)
 	for i in 0 ..< 34 { // surfers waiting for a set off Shichirigahama and Koshigoe
 		h, g := hash1(i * 2 + 900), hash1(i * 2 + 901)
 		s := 4150 + h * 2100

@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# Simulation tests, no window or GPU: whole line both ways dry and wet, by hand, every start, the lesson, and the modelling kit.
+# Simulation tests, no window or GPU: whole line both ways dry and wet, by hand, every start, the lesson, the crowd, and the modelling kit.
 # One binary per test (state is global), built and run side by side.
 set -uo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 pids=() fail=0
-for t in full_line hand_driven every_start lesson_works; do
+for t in full_line hand_driven every_start lesson_works crowd_flows; do
   odin test src -collection:vinland="${VINLAND:-../vinland-ui}" -o:speed -out:build/test-$t -define:ODIN_TEST_TRACK_MEMORY=false \
     -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=enoden.$t >build/test-$t.log 2>&1 & pids+=($!)
 done

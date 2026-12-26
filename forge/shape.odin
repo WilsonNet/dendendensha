@@ -99,6 +99,45 @@ screw :: proc(b: ^Builder, p, n: vec3, r: f32 = .006, hex := false) {
 	b.mat, b.col = om, oc
 }
 
+// Body through a stack of level rounded sections, smooth all over. `square` 2 = ellipse, more = boxier.
+Section :: struct { c: vec3, r: vec2 }
+loft :: proc(b: ^Builder, secs: []Section, n := 14, square: f32 = 2.2) {
+	m := len(secs)
+	P := make([]vec3, m * n, context.temp_allocator)
+	for q, j in secs do for i in 0 ..< n {
+		a := f32(i) / f32(n) * math.TAU
+		c, s := math.cos(a), math.sin(a)
+		P[j * n + i] = q.c + vec3{math.sign(c) * math.pow(abs(c), 2 / square) * q.r.x, 0, math.sign(s) * math.pow(abs(s), 2 / square) * q.r.y}
+	}
+	hull(b, P, m, n)
+}
+// Closed skin over `rows` rings of `cols` points, each ring running around a vertical axis; smooth normals face away from it.
+hull :: proc(b: ^Builder, P: []vec3, rows, cols: int) {
+	base := u32(len(b.v))
+	top, bot: vec3
+	for i in 0 ..< cols { top += P[i] / f32(cols); bot += P[(rows - 1) * cols + i] / f32(cols) }
+	for j in 0 ..< rows {
+		c: vec3
+		for i in 0 ..< cols do c += P[j * cols + i] / f32(cols)
+		for i in 0 ..< cols {
+			p := P[j * cols + i]
+			du := P[j * cols + (i + 1) % cols] - P[j * cols + (i + cols - 1) % cols]
+			dv := P[min(j + 1, rows - 1) * cols + i] - P[max(j - 1, 0) * cols + i]
+			nn := linalg.normalize0(linalg.cross(dv, du))
+			if nn == 0 do nn = {0, math.sign(p.y - (top.y + bot.y) / 2), 0}
+			o := p - c
+			if linalg.length(o) < .004 do o = p - (top + bot) / 2
+			if linalg.dot(nn, o) < 0 do nn = -nn
+			vert(b, p, nn)
+		}
+	}
+	for j in 0 ..< u32(rows - 1) do for i in 0 ..< u32(cols) {
+		n := u32(cols)
+		k, l := base + j * n + i, base + j * n + (i + 1) % n
+		tri(b, k, l, l + n); tri(b, k, l + n, k + n)
+	}
+}
+
 // ---------------------------------------------------------------- curved skins
 // A skin is any surface p(u, v) with a normal; `off` lifts the point along the normal. sx, rake and flip are free for the
 // surface to use (flip = text on it runs towards +u).

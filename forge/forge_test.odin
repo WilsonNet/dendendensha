@@ -47,3 +47,35 @@ bake_darkens_inside :: proc(t: ^testing.T) {
 	delete(bake_list)
 	testing.expectf(t, b.v[0].col.a > 150 && b.v[n].col.a < 60, "outside %d, inside %d", b.v[0].col.a, b.v[n].col.a)
 }
+
+// Someone walks, turns, stops and sits: feet on the ground must not slide, and bones must keep their length.
+@(test)
+feet_stay_planted :: proc(t: ^testing.T) {
+	for k in 0 ..< 6 {
+		a := Actor{shape = SHAPE, style = STYLE, seed = f32(k) * 3.1}
+		a.shape.size = .7 + f32(k) * .08
+		a.act = {Act(k * 3), Act(k * 2 + 1)}
+		actor_place(&a, 0, 0, 0)
+		slip, stretch, step: f32
+		was := a.feet
+		hip := a.hip
+		for i in 0 ..< 900 {
+			s := f32(i) / 60
+			a.want = s < 1 ? 0 : s < 6 ? dir2(s * .4) * (.8 + f32(k) * .3) : 0
+			a.sit_want = s > 10 ? 1 : 0; a.seat = .46
+			actor_step(&a, 1.0 / 60)
+			if i > 0 do for f, j in a.feet do if !f.swing && !was[j].swing && s < 10 do slip = max(slip, linalg.length(f.p - was[j].p))
+			if i > 0 do step = max(step, linalg.length(a.hip - hip))
+			was, hip = a.feet, a.hip
+			m: [BONES]Bone_Mat
+			figure_solve(a.shape, actor_pose(&a), actor_root(&a), &m)
+			at :: proc(m: ^[BONES]Bone_Mat, b, joint: Bone) -> vec3 { r := REST[joint]; v := vec4{r.x, r.y, r.z, 1}; q := m[int(b)]; return {linalg.dot(q[0], v), linalg.dot(q[1], v), linalg.dot(q[2], v)} }
+			for c in ([][2]Bone{{.Thigh_L, .Shin_L}, {.Shin_L, .Foot_L}, {.Thigh_R, .Shin_R}, {.Arm_L, .Fore_L}, {.Fore_R, .Hand_R}}) do stretch = max(stretch, linalg.length(at(&m, c[0], c[1]) - at(&m, c[1], c[1])))
+		}
+		testing.expectf(t, slip < .001, "figure %d: a planted foot slides %.4f m in a frame", k, slip)
+		testing.expectf(t, stretch < .02, "figure %d: joints part by %.3f m", k, stretch)
+		testing.expectf(t, step < .04, "figure %d: the hips jump %.3f m in a frame", k, step)
+		testing.expect(t, linalg.length(a.pos) > 3, "it walked")
+		testing.expect(t, a.sit > .95, "it sat down")
+	}
+}

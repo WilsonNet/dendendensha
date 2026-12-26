@@ -61,6 +61,83 @@ vec3 relief(vec3 n, vec3 px, vec3 py, float hx, float hy) { // heights in metres
 }
 float weave(vec2 q) { vec2 c = q * 420.0; float s = step(.5, fract((floor(c.x) + floor(c.y)) * .5)); vec2 f = abs(fract(c) - .5); return mix(1.0 - f.x * 2.0, 1.0 - f.y * 2.0, s); }
 
+// People. vObj is the resting figure, so faces, seams and prints stay put on a moving body.
+// vPar: blink, mouth, gaze, 0 outdoors or 1 + lamp level aboard; vUV: seed, presence.
+float blob(vec2 p, vec2 r, float aa) { float d = length(p / r) - 1.0; return smoothstep(aa, -aa, d * min(r.x, r.y)); }
+void person(inout Surf s, uint m, vec3 v, vec3 gn, vec3 pX, vec3 pY, float px) {
+    if (vUV.y < .99 && h12(floor(gl_FragCoord.xy)) > vUV.y) discard;
+    vec3 o = vObj; float seed = vUV.x, rim = pow(1.0 - sat(dot(gn, v)), 3.0), aa = px * .7 + 1e-4;
+    s.alb *= m == 30u ? vec3(.74, .69, .66) : vec3(.76);
+    vec3 on = abs(oN); vec2 q = on.x > max(on.z, .55) ? o.zy : o.xy;
+    if (m == 30u) {
+        s.rough = .52; s.trans = .12; s.alb *= 1.0 + .22 * rim;
+        if (vMat.z == 1u && o.z > .02) {                  // the face is drawn, not modelled
+            float side = sign(o.x), k = h11(seed * 7.1), j = h11(seed * 3.7), open = 1.0 - vPar.x;
+            vec2 e = vec2(abs(o.x) - (.0345 + .005 * k), o.y - (1.594 + .004 * j));
+            s.alb = mix(s.alb, s.alb * vec3(1.0, .60, .52), .55 * exp(-dot(vec2(abs(o.x) - .055, o.y - 1.567) / vec2(.020, .013), vec2(abs(o.x) - .055, o.y - 1.567) / vec2(.020, .013))));
+            vec2 r = vec2(.0108, .0165 + .003 * k) * vec2(1.0, max(open, .13));
+            vec2 g = vec2(side * vPar.z * .0045, 0.0);
+            float eye = blob(e, r, aa);
+            s.alb = mix(s.alb, vec3(.022, .014, .012), eye);
+            float iris = blob(e - g + vec2(0, .006), vec2(.0075, .0085), aa) * eye * step(.4, open); s.alb = mix(s.alb, mix(vec3(.10, .045, .02), vec3(.05, .06, .07), step(.8, k)), iris);
+            float hi = blob(vec2(o.x - side * (.0345 + .005 * k), e.y) - vec2(.0035, .006), vec2(.0034, .0042), aa) * step(.4, open); s.alb = mix(s.alb, vec3(.95), hi); s.rough = mix(s.rough, .12, eye);
+            float brow = blob(vec2(abs(o.x) - .037, o.y - 1.6325 - .10 * (abs(o.x) - .037) * (j - .3) + 9.0 * (abs(o.x) - .037) * (abs(o.x) - .037) - .004 * vPar.y), vec2(.0155, .0024 + .0014 * j), aa); s.alb = mix(s.alb, vec3(.05, .032, .025), brow * .85);
+            float smile = .10 * (j - .15) * 60.0; float mw = .0125 + .006 * k;
+            float cy = 1.5465 + smile * o.x * o.x; float lip = blob(vec2(o.x, o.y - cy), vec2(mw, .0021), aa);
+            float mo = vPar.y > .03 ? blob(vec2(o.x, o.y - 1.5445 + .006 * vPar.y - 14.0 * o.x * o.x * vPar.y), vec2(.0135, .0125 * vPar.y + .001), aa) : 0.0;
+            s.alb = mix(s.alb, vec3(.30, .07, .055), max(lip * .85, mo)); s.alb = mix(s.alb, vec3(.62, .20, .17), mo * smoothstep(1.541, 1.534, o.y));
+        }
+    } else if (m == 32u) {                                // hair: strands, and a painted ring of light
+        float a = atan(o.x, o.z), st = texture(tNoise, vec2(a * 1.9, o.y * .35)).g; s.rough = .42;
+        s.alb *= .62 + .75 * st; float ring = o.y - 1.668 - .010 * sin(a * 9.0) - .016 * (st - .5);
+        s.alb += (s.alb * 1.6 + .035) * smoothstep(.013, .0, abs(ring)) * step(1.6, o.y); s.alb *= 1.0 + .5 * rim;
+    } else {
+        uint pat = vMat.z, cut = vMat.y; vec3 base = s.alb, lt = mix(base, vec3(.90, .88, .82), .75), dk = base * .35; float fw = px * 1.5 + 1e-5;
+        #define BAND(x, w) smoothstep(fw, -fw, abs(fract(x) - .5) - (w))
+        s.rough = .88;
+        if (pat == 1u) s.alb = mix(base, lt, BAND(o.y * 22.0, .22));
+        else if (pat == 2u) s.alb = mix(base, lt, .55 * BAND(q.x * 45.0, .06));
+        else if (pat == 3u) s.alb = mix(base, lt, .5 * BAND(q.x * 20.0, .25) + .45 * BAND(q.y * 20.0, .25));
+        else if (pat == 4u) { vec2 c = q * 26.0; c.x += .5 * mod(floor(c.y), 2.0); s.alb = mix(base, lt, smoothstep(.26, .20, length(fract(c) - .5))); }
+        else if (pat == 5u) { s.alb *= .82 + .36 * fine(o, 4.0); s.alb = mix(s.alb, lt, .10 * smoothstep(.45, .85, fbm(o, 1.2))); s.alb = mix(s.alb, vec3(.45, .25, .08), .7 * BAND(q.x * 6.2, .008)); if (o.y < .135) s.alb = mix(base, lt, .65); }   // rolled hem shows the pale side
+        else if (pat == 6u) { vec2 c = q * vec2(95.0, 70.0); s.alb *= mix(1.0, .72 + .5 * abs(sin(c.x * 3.14159 + sin(c.y * 6.283) * .8)), smoothstep(.006, .001, px)); }
+        else if (pat == 7u) { float a = BAND(q.x * 9.0, .20), b = BAND(q.y * 9.0, .20); s.alb = mix(base, dk, .5 * a + .5 * b); s.alb = mix(s.alb, vec3(.80, .62, .22), .55 * max(BAND(q.x * 9.0 + .5, .025), BAND(q.y * 9.0 + .5, .025))); }
+        else if (pat == 8u) { vec2 c = q * vec2(11.0, 22.0); float row = floor(c.y), f = 0.0; for (int i = 0; i < 3; i++) { float y = row - float(i); vec2 d = vec2(fract(c.x + .5 * mod(y, 2.0)) - .5, (c.y - y) * .5); float l = length(d); if (l < .62) f = step(.5, fract(l * 4.8)); } s.alb = mix(base, lt, .75 * f * smoothstep(.008, .002, px)); }
+        else if (pat == 9u) { vec2 c = q * 8.5, i = floor(c); vec3 r = h32(i + 3.0); vec2 d = fract(c) - .5 - (r.xy - .5) * .35; float an = atan(d.y, d.x) + r.z * 6.0, f = .20 + .11 * abs(cos(an * 2.5)); float l = length(d); vec3 pc = r.z < .5 ? vec3(.88, .82, .76) : vec3(.80, .22, .24); s.alb = mix(base, pc, smoothstep(.02, -.02, l - f)); s.alb = mix(s.alb, vec3(.85, .60, .12), smoothstep(.02, -.02, l - .07)); }
+        else if (pat == 10u) { vec2 c = q * 15.0; c.x += .5 * mod(floor(c.y), 2.0); vec2 d = fract(c) - .5; float l = length(d), an = atan(d.y, d.x), fl = smoothstep(.03, -.03, abs(l - .24 - .09 * cos(an * 6.0)) - .035) + smoothstep(.02, -.02, l - .07); vec2 nn = abs(fract(q * 130.0) - .5); float net = smoothstep(.36, .42, max(nn.x, nn.y)) * smoothstep(.003, .0008, px); s.alb = mix(base * .80, lt, sat(fl) * .85 + net * .35 * (1.0 - sat(fl))); }
+        bool front = o.z > .03 && oN.z * sign(oN.z) > .3; float ax = abs(o.x);
+        if (cut == 1u && front) {                         // open jacket over shirt and tie
+            float w = .062 * smoothstep(1.10, 1.40, o.y); float in_ = smoothstep(fw * .1 + aa, -aa, ax - w); vec3 tie = .5 * h32(vec2(floor(seed * 97.0), 4.0)) * vec3(.8, .5, .8) + .02;
+            s.alb = mix(s.alb, base * 1.35, smoothstep(aa, -aa, ax - w - .024) * step(1.10, o.y)); s.alb = mix(s.alb, vec3(.86), in_); s.alb = mix(s.alb, tie, in_ * smoothstep(aa, -aa, ax - .011 - .010 * smoothstep(1.35, 1.12, o.y)));
+            s.alb = mix(s.alb, dk, .7 * smoothstep(aa, -aa, ax - .0015) * step(o.y, 1.10)); for (int i = 0; i < 2; i++) s.alb = mix(s.alb, dk, blob(vec2(o.x - .014, o.y - 1.075 + float(i) * .075), vec2(.007), aa));
+        } else if (cut == 2u && front) {                  // school blazer: three buttons, no tie
+            float w = .050 * smoothstep(1.17, 1.41, o.y), n = .022 * smoothstep(1.32, 1.42, o.y); s.alb = mix(s.alb, base * 1.5, smoothstep(aa, -aa, abs(ax - w - .022) - .0012) * step(1.17, o.y)); s.alb = mix(s.alb, vec3(.86), smoothstep(aa, -aa, ax - w)); s.alb = mix(s.alb, vec3(.62, .60, .60), smoothstep(aa, -aa, abs(ax - n) - .0014) * step(1.32, o.y));
+            for (int i = 0; i < 3; i++) s.alb = mix(s.alb, dk * .5, blob(vec2(o.x - .012, o.y - 1.135 + float(i) * .075), vec2(.0075), aa));
+        } else if (cut == 7u && front) {                  // coach jacket: snaps
+            s.alb = mix(s.alb, dk, .5 * smoothstep(aa, -aa, abs(o.x - .018) - .0012)); for (int i = 0; i < 5; i++) s.alb = mix(s.alb, vec3(.85), blob(vec2(o.x, o.y - 1.36 + float(i) * .10), vec2(.0065), aa)); s.alb = mix(s.alb, dk, .5 * smoothstep(aa, -aa, abs(ax - .085 - (1.02 - o.y) * .3) - .0014) * step(.94, o.y) * step(o.y, 1.06));
+        } else if (cut == 8u && front) {                  // gakuran: stand collar, five gold buttons
+            s.alb = mix(s.alb, dk * .6, smoothstep(aa, -aa, abs(o.x - .012) - .0012)); s.alb = mix(s.alb, vec3(.86), smoothstep(aa, -aa, abs(o.y - 1.474) - .0022));
+            for (int i = 0; i < 5; i++) { float b = blob(vec2(o.x, o.y - 1.375 + float(i) * .092), vec2(.0095), aa); s.alb = mix(s.alb, vec3(.92, .68, .22), b); s.metal = max(s.metal, b * .9); s.rough = mix(s.rough, .22, b); }
+        } else if (cut == 9u && front) {                  // worn open over what is beneath
+            float w = .034 + .03 * smoothstep(1.1, 1.40, o.y); if (ax < w) discard; s.alb = mix(s.alb, dk, .5 * smoothstep(aa, -aa, abs(ax - w - .004) - .0015));
+        } else if (cut == 10u) {                          // summer staff shirt: the line across the back
+            if (o.z < -.03) { float x = o.x * 10.0, y = 1.27 + .012 * sin(x * 3.0) + .008 * sin(x * 7.0 + 1.0); float in_ = step(abs(o.x), .115); s.alb = mix(s.alb, vec3(.10, .32, .26), in_ * smoothstep(aa, -aa, abs(o.y - y) - .0018)); float st = (fract((o.x + .115) / .0164) - .5) * .0164; s.alb = mix(s.alb, vec3(.10, .32, .26), in_ * blob(vec2(st, o.y - y), vec2(.0042), aa)); }
+            else if (front) { s.alb = mix(s.alb, dk, .3 * smoothstep(aa, -aa, abs(ax - .013) - .001)); s.alb = mix(s.alb, vec3(.10, .32, .26), blob(vec2(o.x - .075, o.y - 1.29), vec2(.020, .011), aa)); for (int i = 0; i < 5; i++) s.alb = mix(s.alb, vec3(.5), blob(vec2(o.x, o.y - 1.36 + float(i) * .08), vec2(.0055), aa)); }
+        } else if (cut == 3u && front) {                  // zip, pocket and cords
+            s.alb = mix(s.alb, vec3(.6), smoothstep(aa, -aa, ax - .0018)); s.alb = mix(s.alb, dk, .6 * smoothstep(aa, -aa, abs(ax - .075 - (1.03 - o.y) * .35) - .0018) * step(.95, o.y) * step(o.y, 1.08)); s.alb = mix(s.alb, vec3(.85), smoothstep(aa, -aa, abs(ax - .028) - .0022) * step(1.26, o.y) * step(o.y, 1.39));
+        } else if (cut == 4u && front) {                  // kimono: left side over right
+            float y = 1.44 - o.y; float e = abs(o.x + (o.y > 1.16 ? y * .42 - .075 : 0.0)); float e2 = abs(o.x - y * .42 + .075); if (o.y > 1.16) { s.alb = mix(s.alb, vec3(.86, .84, .78), smoothstep(aa, -aa, min(e, o.x < 0.0 || y > .176 ? 1.0 : e2) - .010)); if (y < .17) s.alb = mix(s.alb, vec3(.72, .48, .36), smoothstep(aa, -aa, ax - .066 + y * .42)); }
+        } else if (cut == 5u && front) {                  // uniform: two rows of brass
+            for (int i = 0; i < 4; i++) { float b = blob(vec2(ax - .038, o.y - 1.30 + float(i) * .085), vec2(.008), aa); s.alb = mix(s.alb, vec3(.85, .62, .22), b); s.metal = max(s.metal, b * .9); s.rough = mix(s.rough, .25, b); }
+            float w = .04 * smoothstep(1.32, 1.41, o.y); s.alb = mix(s.alb, vec3(.86), smoothstep(aa, -aa, ax - w)); s.alb = mix(s.alb, vec3(.03, .05, .12), smoothstep(aa, -aa, ax - .009) * step(1.33, o.y));
+        } else if (cut == 6u && front) { s.alb = mix(s.alb, dk, .35 * smoothstep(aa, -aa, abs(ax - .014) - .0012)); for (int i = 0; i < 6; i++) s.alb = mix(s.alb, dk + .1, blob(vec2(o.x, o.y - 1.38 + float(i) * .075), vec2(.0055), aa)); }
+        float k = smoothstep(.02, .002, px);              // soft folds
+        #define FOLD(p) ((texture(tNoise, vec2((p).x * .9 + (p).z * .7, (p).y * .35)).r) * .016)
+        float h = FOLD(o); s.n = relief(gn, pX, pY, (FOLD(o + oX) - h) * k, (FOLD(o + oY) - h) * k); s.alb *= 1.0 + .35 * rim;
+    }
+    if (vPar.w > .5) s.emi += s.alb * vec3(1., .93, .80) * (vPar.w - 1.0) * (.55 + .45 * sat(gn.y)) * .42 * s.ao;
+}
+
 void main() {
     float dist = length(vRel); vec3 wp = vRel + cam.xyz; vec3 v = -vRel / dist;
     vec3 gn = normalize(vN); if (dot(gn, v) < 0.0 && vMat.x != 1u && vMat.x != 13u) gn = -gn;
@@ -224,6 +301,7 @@ void main() {
         float n = texture(tNoise, wp.xz * .8).g; s.alb *= .5 + n; s.rough = .95; s.trans = .3;
     } else if (m == 24u) {                                // stone paving between street rails
         vec2 q = vUV * vec2(1.6, 1.1); q.x += .5 * mod(floor(q.y), 2.0); vec2 f = fract(q); s.alb *= .75 + .4 * h12(floor(q)); s.alb *= 1.0 - .4 * max(line(f.x, .03, .02), line(f.y, .03, .02)) * detail; s.rough = .85;
+    } else if (m >= 30u && m <= 32u) { person(s, m, v, gn, pX, pY, px); if (vPar.w > .5) outdoors = 0.0;
     } else s.rough = max(P, .05);
     bool saloon = car && m != 17u && m != 12u && m != 16u && abs(vObj.x) < 1.16 && vObj.y > 1.0 && vObj.y < 3.49 && vObj.z > .15 && vObj.z < 10.47;
     if (saloon || (!car && m == 26u && vObj.x < 0.0 && vObj.x > -.03 && vObj.y > 1.0)) room = 1.0;

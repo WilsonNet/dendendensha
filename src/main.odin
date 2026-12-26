@@ -21,12 +21,12 @@ WORLD_BIN := #load("../assets/world.bin")
 Opts :: struct {
 	shot:            string,
 	w, h:            int,
-	frames, msaa:    int,
+	frames, msaa, lineup: int,
 	cam, st, liv, sets: int,
 	s, hour, speed, yaw, pitch, dt: f32,
 	pos:             vec3,
 	look:            [6]f32, // eye and target in the front car's space
-	have_look, have_pos, near, menu, nohud, auto, bench, up: bool,
+	crowdlog, have_look, have_pos, near, menu, nohud, auto, bench, up: bool,
 	season, weather: int,
 	run, quit:       f32,
 	lesson:          int, // 1 + step to show
@@ -41,6 +41,8 @@ parse_args :: proc() {
 		case "shot": opts.shot = v
 		case "size": a, _, b := strings.partition(v, "x"); opts.w, _ = strconv.parse_int(a); opts.h, _ = strconv.parse_int(b)
 		case "frames": opts.frames = int(n)
+		case "crowdlog": opts.crowdlog = true
+		case "lineup": opts.lineup = int(n)
 		case "msaa": opts.msaa = int(n)
 		case "cam": opts.cam = int(n) - 1
 		case "station": opts.st = int(n) - 1
@@ -284,7 +286,7 @@ main :: proc() {
 }
 
 advance :: proc(dt: f32, times: int) {
-	for _ in 0 ..< times { sim_step(min(dt, .05), env.rain); people_step(dt) }
+	for _ in 0 ..< times { sim_step(min(dt, .05), env.rain); crowd_step(dt) }
 	traffic_step(dt, view.pos, env.night > .8 ? .5 : 1)
 	env.time += dt
 	view.wiper = env.rain > .1 ? damp(view.wiper, math.sin(env.time * 3.1) * .8, 14, dt) : damp(view.wiper, -1.9, 3, dt)
@@ -352,6 +354,7 @@ frame :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, in_: ui.Input, dt: f32, mv: v
 	if opts.have_pos { view.pos = opts.pos; view.dir = dir_of(opts.yaw, opts.pitch); view.cab = false; view.rain_glass = 0 }
 	if opts.near { p := path_of(player); d := tan_at(p, player.s) * player.dir; view.pos = at(p, player.s) + d * 7 + right_of(d) * 2.6 + {0, 2.4, 0}; e := at(p, player.s - player.dir * 1.5) + {0, 1.7, 0} - view.pos; l := length3(e); view.dir = e / l; view.cab = false }
 	if opts.have_look { b: [4]Body; bg: [6]mat4; train_bodies(player, &b, &bg); q := opts.look; e, t := (b[0].m * vec4{q[0], q[1], q[2], 1}).xyz, (b[0].m * vec4{q[3], q[4], q[5], 1}).xyz; view.pos = e; view.dir = linalg.normalize(t - e); view.cab = cam.mode == .Cab && opts.look[2] > CAB_BACK; view.near = .03; view.fov = 50 * math.RAD_PER_DEG; view.rain_glass = 0 }
+	if opts.lineup > 0 { view.pos = LINE_O + {0, 1.55, 6.6}; view.dir = linalg.normalize(vec3{0, -.06, -1}); view.fov = 36 * math.RAD_PER_DEG; view.near = .05; view.cab = false; view.rain_glass = 0 }
 	env_step(&f, dt)
 	scene_draw(&f, dt)
 	app.fade = min(app.fade + dt * 1.2, 1)
@@ -397,7 +400,7 @@ headless_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer) {
 	cam.yaw, cam.pitch = opts.yaw, opts.pitch
 	app.fade = 1
 	duty.msg_t = opts.nohud ? 0 : duty.msg_t
-	for x: f32 = 0; x < opts.run; x += .04 do advance(.04, 1)
+	for x: f32 = 0; x < opts.run; x += .04 { view.pos = at(path_of(player), player.s) + {0, 2, 0}; advance(.04, 1); if opts.crowdlog && int(x / 4) != int((x + .04) / 4) do crowd_log() } // the crowd lives where the camera is
 	tex := tex_make(u32(opts.w), u32(opts.h), .R8G8B8A8_UNORM, {.COLOR_TARGET, .SAMPLER})
 	times := make([dynamic]f32)
 	for i in 0 ..< opts.frames {

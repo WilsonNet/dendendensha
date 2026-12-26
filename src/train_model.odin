@@ -35,7 +35,6 @@ Models :: struct {
 	lever, brake, needle, wiper, pilot, strap: Mesh,
 	arm, xlamp, signal:                     Mesh,
 	vehicle:                                [4]Mesh,
-	person, seated:                         [4]Mesh,
 	surfer, kite:                           Mesh,
 }
 models: Models
@@ -249,20 +248,8 @@ models_build :: proc(b: ^Builder) {
 		pen(b, .Plain, {.95, .95, .92}, .5); box(b, {0, .48, hl + .01}, {.165, .083, .008}); box(b, {0, .58, -hl - .01}, {.165, .083, .008})
 		mesh_end(b, &m, hl + 1.5); M.vehicle[k] = m
 	}
-	for k in 0 ..< 4 { // people: trousers / skirt, hair and bag variants
-		m := mesh_begin(b)
-		leg := P_LEG[k]
-		hair := P_HAIR[k]
-		skin := vec3{.88, .72, .60}
-		if k == 1 || k == 3 { pen(b, .Plain, leg, .9); tube(b, {0, .48, 0}, {0, .95, 0}, .20, .13, 9); pen(b, .Plain, skin, .7); for sx in ([]f32{-.07, .07}) do tube(b, {sx, .05, 0}, {sx, .5, 0}, .038, .05, 6) } else { pen(b, .Plain, leg, .9); for sx in ([]f32{-.08, .08}) do tube(b, {sx, .05, 0}, {sx, .92, 0}, .052, .082, 7) }
-		pen(b, .Plain, {.14, .12, .11}, .6); for sx in ([]f32{-.08, .08}) do box(b, {sx, .035, .035}, {.045, .035, .12})
-		pen(b, .Plain, 1, .9, 0, true); tube(b, {0, .88, 0}, {0, 1.38, 0}, .145, .165, 10); sphere(b, {0, 1.38, 0}, {.185, .085, .11}, 10, 6)
-		for sx in ([]f32{-1, 1}) { tube(b, {sx * .19, 1.37, 0}, {sx * .225, 1.08, .02}, .05, .042, 6); pen(b, .Plain, skin, .7); tube(b, {sx * .225, 1.08, .02}, {sx * .18, .86, .10}, .036, .03, 6); pen(b, .Plain, 1, .9, 0, true) }
-		pen(b, .Plain, skin, .6); tube(b, {0, 1.42, 0}, {0, 1.52, 0}, .05, .05, 7, false); sphere(b, {0, 1.60, .01}, {.085, .115, .10}, 10, 8)
-		pen(b, .Plain, hair, .6); sphere(b, {0, 1.64, -.02}, {.098, .105, .108}, 10, 8); if k == 1 do sphere(b, {0, 1.52, -.06}, {.09, .16, .06}, 8, 6)
-		if k == 0 || k == 3 { pen(b, .Plain, k == 0 ? vec3{.12, .13, .15} : vec3{.55, .25, .18}, .8); sphere(b, {0, 1.18, -.19}, {.14, .20, .09}, 8, 6) }
-		mesh_end(b, &m, 1.9); M.person[k] = m
-	}
+	people_build(b)
+
 	{
 		m := mesh_begin(b) // surfer sitting on a board
 		pen(b, .Plain, {.95, .93, .85}, .3); sphere(b, {0, .04, 0}, {.27, .04, 1.25}, 12, 6); pen(b, .Plain, {.07, .08, .10}, .6); tube(b, {0, .06, -.2}, {0, .62, -.15}, .13, .17, 8); for sx in ([]f32{-1, 1}) { tube(b, {sx * .17, .58, -.15}, {sx * .24, .15, .15}, .05, .04, 6) }; pen(b, .Plain, {.12, .09, .08}, .7); sphere(b, {0, .80, -.13}, {.10, .13, .11}, 8, 6)
@@ -275,6 +262,4 @@ models_build :: proc(b: ^Builder) {
 	}
 	b.xf = 1
 }
-@(private = "file") P_LEG := [4]vec3{{.20, .23, .32}, {.16, .16, .18}, {.55, .50, .42}, {.18, .22, .38}}
-@(private = "file") P_HAIR := [4]vec3{{.10, .08, .07}, {.12, .09, .08}, {.32, .22, .15}, {.62, .61, .60}}
 @(private = "file") VEH := [4][4]f32{{1.70, .74, 1.86, .28}, {2.05, .84, 1.48, 1.0}, {2.6, .92, 2.6, .2}, {4.9, 1.18, 2.95, .1}} // half length, half width, height, bonnet

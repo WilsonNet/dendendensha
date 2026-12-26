@@ -43,7 +43,7 @@ Tree_Chunk :: struct { lo, hi: vec3, kind: [3]Range }
 Wire :: struct { a, b: vec4 }
 Wire_Chunk :: struct { lo, hi: vec3, rng: Range }
 
-Pipe :: enum { World, Inst, Glass, Sky, Water, Wire, Rain, Shadow, Shadow_Inst, Sky_Lut, Ao, Down, Up_Add, Post }
+Pipe :: enum { World, Inst, Glass, Sky, Water, Wire, Rain, Shadow, Shadow_Inst, Crowd, Shadow_Crowd, Sky_Lut, Ao, Down, Up_Add, Post }
 
 Gpu :: struct {
 	dev:                                       ^sdl.GPUDevice,
@@ -72,6 +72,8 @@ gpu: Gpu
 @(private = "file") S_INST_V := #load("../shaders/spv/inst.vert.spv")
 @(private = "file") S_SHADOW_V := #load("../shaders/spv/shadow.vert.spv")
 @(private = "file") S_SHADOW_I := #load("../shaders/spv/shadow_inst.vert.spv")
+@(private = "file") S_CROWD_V := #load("../shaders/spv/crowd.vert.spv")
+@(private = "file") S_SHADOW_C := #load("../shaders/spv/shadow_crowd.vert.spv")
 @(private = "file") S_SHADOW_F := #load("../shaders/spv/shadow.frag.spv")
 @(private = "file") S_WATER_V := #load("../shaders/spv/water.vert.spv")
 @(private = "file") S_WATER_F := #load("../shaders/spv/water.frag.spv")
@@ -92,7 +94,7 @@ die :: proc(what: string) { fmt.panicf("%s: %s", what, sdl.GetError()) }
 @(private = "file")
 Pipe_Desc :: struct {
 	vs, fs:            []u8,
-	vu, fsmp, fu:      u32,
+	vu, fsmp, fu, vsb: u32, // vsb: vertex storage buffers
 	verts, inst, wire, pos_only: bool,
 	color:             sdl.GPUTextureFormat, // INVALID = depth only
 	mrt, blend, add:   bool,
@@ -103,12 +105,12 @@ Pipe_Desc :: struct {
 
 @(private = "file")
 make_pipe :: proc(d: Pipe_Desc) -> ^sdl.GPUGraphicsPipeline {
-	sh :: proc(code: []u8, stage: sdl.GPUShaderStage, smp, uni: u32) -> ^sdl.GPUShader {
-		s := sdl.CreateGPUShader(gpu.dev, {code_size = len(code), code = raw_data(code), entrypoint = "main", format = {.SPIRV}, stage = stage, num_samplers = smp, num_uniform_buffers = uni})
+	sh :: proc(code: []u8, stage: sdl.GPUShaderStage, smp, uni: u32, sb: u32 = 0) -> ^sdl.GPUShader {
+		s := sdl.CreateGPUShader(gpu.dev, {code_size = len(code), code = raw_data(code), entrypoint = "main", format = {.SPIRV}, stage = stage, num_samplers = smp, num_uniform_buffers = uni, num_storage_buffers = sb})
 		if s == nil do die("shader")
 		return s
 	}
-	vs, fs := sh(d.vs, .VERTEX, 0, d.vu), sh(d.fs, .FRAGMENT, d.fsmp, d.fu)
+	vs, fs := sh(d.vs, .VERTEX, 0, d.vu, d.vsb), sh(d.fs, .FRAGMENT, d.fsmp, d.fu)
 	defer { sdl.ReleaseGPUShader(gpu.dev, vs); sdl.ReleaseGPUShader(gpu.dev, fs) }
 	bufs: [2]sdl.GPUVertexBufferDescription
 	at_: [8]sdl.GPUVertexAttribute
@@ -219,6 +221,9 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	d.vs, d.vu, d.inst = S_INST_V, 1, true
 	g.pipe[.Inst] = make_pipe(d)
 	d = W
+	d.vs, d.vu, d.vsb = S_CROWD_V, 1, 2
+	g.pipe[.Crowd] = make_pipe(d)
+	d = W
 	d.blend, d.write = true, false
 	g.pipe[.Glass] = make_pipe(d)
 	d = {vs = S_FULL, fs = S_SKY, fsmp = 7, fu = 1, color = HDR, mrt = true, depth = true, cmp = .GREATER_OR_EQUAL, ms = true}
@@ -233,6 +238,8 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	g.pipe[.Shadow] = make_pipe(d)
 	d.vs, d.vu, d.inst = S_SHADOW_I, 1, true
 	g.pipe[.Shadow_Inst] = make_pipe(d)
+	d.vs, d.vsb, d.inst, d.pos_only = S_SHADOW_C, 2, false, false
+	g.pipe[.Shadow_Crowd] = make_pipe(d)
 	g.pipe[.Sky_Lut] = make_pipe({vs = S_FULL, fs = S_LUT, fu = 1, color = HDR})
 	g.pipe[.Ao] = make_pipe({vs = S_FULL, fs = S_AO, fsmp = 1, fu = 1, color = .R8G8_UNORM})
 	g.pipe[.Down] = make_pipe({vs = S_FULL, fs = S_DOWN, fsmp = 1, fu = 1, color = HDR})
@@ -382,6 +389,7 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 	g.drawn_tris = 0
 	g.tris = 0
 
+	crowd_upload(cmd)
 	// ---- sky lookup
 	{
 		ct := sdl.GPUColorTargetInfo{texture = g.sky, load_op = .DONT_CARE, store_op = .STORE, cycle = true}
@@ -446,6 +454,11 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 				sdl.PushGPUVertexUniformData(cmd, 1, &ob, size_of(Obj_U))
 				draw_range(p, d.m.solid)
 			}
+			if c < 2 {
+				sdl.BindGPUGraphicsPipeline(p, g.pipe[.Shadow_Crowd])
+				bind_geo(p)
+				crowd_render(p, true)
+			}
 			g.tk = 3 + c
 			sdl.BindGPUGraphicsPipeline(p, g.pipe[.Shadow_Inst])
 			bind_geo(p)
@@ -485,6 +498,13 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 	seen :: proc(d: ^Draw, pl: []vec4) -> bool { o := vec3{d.model[0, 3], d.model[1, 3], d.model[2, 3]}; return visible(pl, o - d.m.r, o + d.m.r) }
 	g.tk = 9
 	for &d in g.draws do if !d.hidden && seen(&d, pl[:]) do put(cmd, p, &d, v, false)
+	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Crowd])
+	bind_env(p)
+	bind_geo(p)
+	crowd_render(p, false)
+	sdl.BindGPUGraphicsPipeline(p, g.pipe[.World])
+	bind_env(p)
+	bind_geo(p)
 	sdl.PushGPUVertexUniformData(cmd, 1, &still, size_of(Obj_U))
 	g.tk = 7
 	order := make([dynamic][2]f32, 0, len(g.chunks), context.temp_allocator) // near to far for early z

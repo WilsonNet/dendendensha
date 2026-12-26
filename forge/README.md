@@ -6,9 +6,10 @@ simulator's rolling stock is made with it; the package itself knows nothing abou
 | File | What it gives |
 | --- | --- |
 | `mesh.odin` | `Builder`, `pen` (material, colour, wear), `quad`, `box`, `tube`, `sphere`, transforms |
-| `shape.odin` | `lathe`, `pipe`, `bend`, `coil`, `rbox`, `screw`; skins on any surface with exact cut-outs, trims, gaskets, panes, decals; `bake_all` for ambient occlusion |
+| `shape.odin` | `lathe`, `pipe`, `bend`, `coil`, `rbox`, `screw`, `loft`, `hull`; skins on any surface with exact cut-outs, trims, gaskets, panes, decals; `bake_all` for ambient occlusion |
 | `paint.odin` | `Atlas` with named cells: `fill`, `disc`, `stroke`, `text`, `mottle`, `ghost` for lettering without a ground |
 | `rig.odin` | `Rig`: parts with turn, slide and stretch joints driven by named inputs, springs, keyframe clips |
+| `figure.odin` | People: a skeleton with free proportions (`Shape`), manner (`Style`), `Actor` motion from a wished velocity, gaze, gesture and seat, `figure_solve` for the bones, `bind` to tie clothes to them |
 
 ## A gauge, start to finish
 
@@ -51,3 +52,26 @@ forge.gasket(&b, nose, window, .002, .012)
 Surface relief and wear (wrinkle paint, enamel, moquette, brushed metal, brake dust, floor boards) are
 computed per pixel in `shaders/world.frag` from the material set by `pen`, so there are no image
 textures to unwrap. Only lettering and pictures use the atlas.
+
+## A person
+
+```odin
+a := forge.Actor{shape = forge.SHAPE, style = forge.STYLE, seed = 7}
+a.shape.size, a.style.bounce = .92, 1.4
+forge.actor_place(&a, {0, 0}, 0, 0)
+a.want = {0, 1.3}                    // walk ahead; feet, hips, arms and hair follow
+a.act = {.None, .Wave}               // left and right arm
+a.look_at = {.6, 0}
+forge.actor_step(&a, dt)
+bones: [forge.BONES]forge.Bone_Mat
+forge.figure_solve(a.shape, forge.actor_pose(&a), forge.actor_root(&a), &bones)
+```
+
+Bodies and clothes are modelled around the resting figure (`REST`, arms hanging, 1.72 m) and tied to it with `bind`.
+Shapes scale bones, so one coat fits everybody.
+
+## Always evolving
+
+Forge is not set in stone. It grew out of what the game needed and should keep doing so: add a primitive when
+a model asks for one, reshape an interface that gets in the way, and remove what has been replaced. Change the
+callers and this page in the same commit, and keep `odin test forge` passing.

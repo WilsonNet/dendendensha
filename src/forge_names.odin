@@ -19,6 +19,7 @@ box2 :: forge.box2
 builder_free :: forge.builder_free
 builder_make :: forge.builder_make
 coil :: forge.coil
+pick :: forge.pick
 damp :: forge.damp
 ear_clip :: forge.ear_clip
 frame_mat :: forge.frame_mat
@@ -63,3 +64,13 @@ vert :: forge.vert
 decal :: proc(b: ^Builder, m: Smap, key: string, u, v, w, h, off: f32, lit: f32 = 0, sub: u8 = 0) { forge.decal(b, m, sign_uv(key), u, v, w, h, off, lit, sub) }
 Range :: forge.Range
 Mesh :: forge.Mesh
+Actor :: forge.Actor
+Act :: forge.Act
+Bone :: forge.Bone
+Section :: forge.Section
+loft :: forge.loft
+hull :: forge.hull
+bind :: forge.bind
+bind_torso :: forge.bind_torso
+dir2 :: forge.dir2
+turn_diff :: forge.turn_diff

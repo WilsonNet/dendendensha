@@ -2,6 +2,8 @@ package enoden
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
+import "core:time"
 import "core:testing"
 import "base:runtime"
 
@@ -142,4 +144,47 @@ lesson_works :: proc(t: ^testing.T) {
 		testing.expect_value(t, lesson.retries, sloppy ? 1 : 0)
 		lesson.on = false
 	}
+}
+
+// A full stop at Enoshima in the morning: people get off, others get on, nobody is stuck or inside another.
+@(test)
+crowd_flows :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	signs_build()
+	track_build()
+	crowd_on = true
+	sim_start(5, 1, 8, 0, 2)
+	autopilot = true
+	env.season, env.weather = .Autumn, .Clear
+	off, on, near, waited := 0, 0, 0, 0
+	was: [AGENTS]Place
+	still: [AGENTS]f32
+	longest: f32
+	cost: time.Duration
+	N :: 25 * 100
+	for k in 0 ..< N {
+		sim_step(.04, 0)
+		view.pos = at(path_of(player), player.s) + {0, 2, 0}
+		a := time.tick_now()
+		crowd_step(.04)
+		cost += time.tick_since(a)
+		for &a, i in agents {
+			if was[i] == .Aboard && a.place == .Leave do off += 1
+			if was[i] == .Board && a.place == .Aboard do on += 1
+			was[i] = a.place
+			still[i] = a.place != .None && a.sit < .1 && linalg.length(a.want) > .5 && linalg.length(a.vel) < .08 ? still[i] + .04 : 0
+			longest = max(longest, still[i])
+			if a.place == .Queue do waited = max(waited, 1)
+			testing.expect(t, !math.is_nan(a.pos.x) && !math.is_nan(a.hip.y), "finite")
+		}
+		if k % 25 == 0 do for &a, i in agents do if a.place != .None && a.place != .Aboard && a.sit < .1 do for &o in agents[i + 1:] do if o.place == a.place && o.sit < .1 && a.train == o.train && a.car == o.car && abs(a.y - o.y) < .5 && linalg.length(a.pos - o.pos) < .16 do near += 1
+		free_all(context.temp_allocator)
+	}
+	a := time.tick_now()
+	view.dir, view.fov = {0, 0, 1}, .9
+	for _ in 0 ..< 50 do crowd_gather(view.pos, 1)
+	fmt.printfln("%d off, %d on, longest standstill %.1f s, %d overlaps, step %.2f ms, gather %.2f ms", off, on, longest, near, time.duration_milliseconds(cost) / N, time.duration_milliseconds(time.tick_since(a)) / 50)
+	testing.expect(t, off > 10 && on > 10, "people change at the stop")
+	testing.expect(t, longest < 6, "nobody walks on the spot")
+	testing.expect(t, near < 25, "people keep their distance")
 }

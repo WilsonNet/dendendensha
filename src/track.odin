@@ -18,8 +18,10 @@ Stop :: struct { s0, s1: f32, side_down, side_up: f32 } // platform span; door s
 stops: [15]Stop
 Signal :: struct { path: int, s: f32, dir: f32, block: int, pos, face: vec3 }
 signals: [dynamic]Signal
-Wait_Spot :: struct { st: int, up: bool, pos, face: vec3 }
+Wait_Spot :: struct { st, plat: int, up, sit: bool, pos, face: vec3 }
 wait_spots: [dynamic]Wait_Spot
+Obstacle :: struct { plat: int, pos: vec2, r: f32 }
+obstacles: [dynamic]Obstacle // what people on a platform walk around
 
 plat_table :: proc() {
 	add :: proc(st: int, k: Plat_Kind, side, s0, s1, w: f32) { append(&plats, Plat{st, k, side, s0, s1, w}) }
@@ -60,7 +62,7 @@ track_build :: proc() {
 	tunnel_build()
 	catenary_build()
 	crossings_build()
-	for p in plats do platform_build(p)
+	for p, i in plats do platform_build(p, i)
 	station_extras()
 	lineside_build()
 }
@@ -334,7 +336,8 @@ plat_pos :: proc(p: Plat, s, u: f32) -> vec3 {
 }
 
 @(private = "file")
-platform_build :: proc(p: Plat) {
+platform_build :: proc(p: Plat, id: int) {
+	solid :: proc(id: int, c: vec3, r: f32) { append(&obstacles, Obstacle{id, c.xz, r}) }
 	H :: vec3{0, PLAT_H, 0}
 	r := Rng{u32(p.st * 31 + 7)}
 	wid :: proc(p: Plat, s: f32) -> f32 { return linalg.length(plat_pos(p, s, 1) - plat_pos(p, s, 0)) }
@@ -379,6 +382,7 @@ platform_build :: proc(p: Plat) {
 		m := cb(plat_pos(p, s, .5), .Far)
 		y0 :: 3.15
 		a, b := plat_pos(p, s, u_post) + H, plat_pos(p, e, u_post) + H
+		solid(id, a, .12)
 		pen(m, steel ? .Plain : .Wood, post, .6)
 		box_line(m, a, a + {0, y0, 0}, .075)
 		if e >= mid + L - .1 do box_line(m, b, b + {0, y0, 0}, .075)
@@ -408,6 +412,7 @@ platform_build :: proc(p: Plat) {
 		f := linalg.normalize(plat_pos(p, s, 0) - plat_pos(p, s, 1))
 		m := cb(c)
 		t := right_of(f)
+		solid(id, c + t * .74, .08); solid(id, c - t * .74, .08); if p.kind == .Island { solid(id, c, .10); solid(id, c + t * .37, .10); solid(id, c - t * .37, .10) }
 		pen(m, .Plain, {.25, .33, .30}, .5)
 		box_line(m, c + t * .74, c + t * .74 + {0, 2.05, 0}, .035); box_line(m, c - t * .74, c - t * .74 + {0, 2.05, 0}, .035)
 		sign_board(m, fmt.tprintf("st%d", p.st), c + {0, 1.62, 0}, f, 1.5, .675, .8)
@@ -419,6 +424,8 @@ platform_build :: proc(p: Plat) {
 		m := cb(c)
 		f := linalg.normalize(plat_pos(p, s, 0) - plat_pos(p, s, 1))
 		m.xf = frame_mat(c, f, {0, 1, 0})
+		for x in ([]f32{-.6, 0, .6}) do solid(id, (m.xf * vec4{x, 0, -.02, 1}).xyz, .27)
+		for x in ([]f32{-.42, .40}) { q := m.xf * vec4{x, 0, .06, 1}; append(&wait_spots, Wait_Spot{p.st, id, false, true, q.xyz, f}) }
 		pen(m, .Wood, {.50, .36, .25}, .6)
 		for z in 0 ..< 3 do box(m, {0, .44, f32(z) * .13 - .1}, {.85, .02, .055})
 		box(m, {0, .72, -.2}, {.85, .09, .02})
@@ -431,6 +438,7 @@ platform_build :: proc(p: Plat) {
 		for q in 0 ..< 2 {
 			c := plat_pos(p, s + f32(q) * 1.1, .84) + H
 			m := cb(c)
+			solid(id, c, .50)
 			m.xf = frame_mat(c, f, {0, 1, 0}); pen(m, .Plain, q == 0 ? vec3{.78, .08, .07} : vec3{.88, .89, .90}, .35); box2(m, {-.48, 0, -.36}, {.48, 1.83, .34}); m.xf = 1
 			sign_board(m, "vend", c + {0, .92, 0} + f * .34, f, .94, 1.78, 1, false)
 		}
@@ -441,6 +449,7 @@ platform_build :: proc(p: Plat) {
 	for q in 0 ..< 2 {
 		c := plat_pos(p, p.s0 + 2.5 + f32(q) * 1.1, p.kind == .Island ? .5 : .6) + H
 		m := cb(c)
+		solid(id, c, .28)
 		m.xf = frame_mat(c, linalg.normalize(tan_at(&world.down, p.s0)), {0, 1, 0}); pen(m, .Plain, {.20, .42, .33}, .4); box2(m, {-.12, 0, -.3}, {.12, 1.0, .3}); pen(m, .Light, {.3, .7, 1}, .3, 1); box(m, {0, 1.02, .1}, {.09, .02, .12}); m.xf = 1
 	}
 	n := 0
@@ -450,7 +459,7 @@ platform_build :: proc(p: Plat) {
 		u := rr(&r, .42, .72)
 		if p.kind == .Island do u = up ? rr(&r, .62, .74) : rr(&r, .26, .38)
 		f := plat_pos(p, s, up && p.kind == .Island ? 1 : 0) - plat_pos(p, s, .5)
-		append(&wait_spots, Wait_Spot{p.st, up, plat_pos(p, s, u) + H, linalg.normalize(f)})
+		append(&wait_spots, Wait_Spot{p.st, id, up, false, plat_pos(p, s, u) + H, linalg.normalize(f)})
 		n += 1
 	}
 }
