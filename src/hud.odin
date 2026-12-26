@@ -321,10 +321,7 @@ menu_ui :: proc() {
 					}
 				}
 				if ui.div("flex gap-2") { if seg("2 cars", app.pick_sets == 1) do app.pick_sets = 1; if seg("4 cars", app.pick_sets == 2) do app.pick_sets = 2 }
-			}
-			if ui.div("flex flex-col gap-1.5") {
-				head("Doors")
-				if ui.div("flex gap-2") { if seg("Conductor, as on the line", !app.own_doors) do app.own_doors = false; if seg("I work them", app.own_doors) do app.own_doors = true }
+				if ui.div("flex gap-2") { if seg("Conductor on doors", !app.own_doors) do app.own_doors = false; if seg("I work the doors", app.own_doors) do app.own_doors = true }
 			}
 			if ui.div("flex flex-col gap-1.5") {
 				if ui.div("flex justify-between") { head("Time of day"); ui.text(hhmm(f64(app.hour) * 3600), "text-sm font-bold text-rail-brass tabular-nums") }

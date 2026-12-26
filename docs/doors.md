@@ -16,7 +16,7 @@ The driver stops at the mark, keeps the brake on, and waits for two things in or
 
 So a driver need not count passengers. Look at the lamp, listen for the buzzer.
 
-**I work them** on the title screen (or `--doors=own`) makes the driver do it alone, as on one-man lines. No Enoden train
+**I work the doors** on the title screen (or `--doors=own`) makes the driver do it alone, as on one-man lines. No Enoden train
 runs this way [2]. There the driver watches the platform on monitors and mirrors and checks the side lamps [3]; here
 the panel counts who is still boarding. Shut the doors on somebody and they open again, for 10 points less.
 

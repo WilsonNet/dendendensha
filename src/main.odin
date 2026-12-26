@@ -26,7 +26,7 @@ Opts :: struct {
 	s, hour, speed, yaw, pitch, dt: f32,
 	pos:             vec3,
 	look:            [6]f32, // eye and target in the front car's space
-	detail, crowdlog, have_look, have_pos, near, menu, nohud, auto, bench, up: bool,
+	detail, crowdlog, have_look, have_pos, near, menu, nohud, auto, bench, up, own_doors: bool,
 	season, weather: int,
 	run, quit:       f32,
 	lesson:          int, // 1 + step to show
@@ -43,7 +43,7 @@ parse_args :: proc() {
 		case "size": a, _, b := strings.partition(v, "x"); opts.w, _ = strconv.parse_int(a); opts.h, _ = strconv.parse_int(b)
 		case "frames": opts.frames = int(n)
 		case "detail": opts.detail = true
-		case "doors": app.own_doors = v == "own"
+		case "doors": opts.own_doors = v == "own"
 		case "crowdlog": opts.crowdlog = true
 		case "lineup": opts.lineup = int(n)
 		case "msaa": opts.msaa = int(n)
@@ -69,7 +69,7 @@ parse_args :: proc() {
 		case "auto": opts.auto = true
 		case "up": opts.up = true
 		case "bench": opts.bench = true
-		case "help", "h": fmt.println("enoden [--size=1600x900] [--msaa=1|2|4] [--shot=out.png --cam=1..7 --station=1..15 --hour=16.5 --season=0..3 --weather=0..3 ...]"); os.exit(0)
+		case "help", "h": fmt.println("enoden [--size=1600x900] [--msaa=1|2|4] [--shot=out.png --cam=1..7 --station=1..15 --hour=16.5 --season=0..3 --weather=0..3 --doors=own ...]"); os.exit(0)
 		}
 	}
 }
@@ -191,7 +191,7 @@ main :: proc() {
 	vr: vsg.Renderer
 	if !vsg.init(&vr, gpu.dev, gpu.out_fmt) do return
 
-	app = App{mode = .Menu, hud = true, pick_st = opts.st, pick_dir = opts.up ? 1 : 0, pick_liv = clamp(opts.liv, 0, 4), pick_sets = clamp(opts.sets, 1, 2), hour = opts.hour, fade = 1}
+	app = App{mode = .Menu, hud = true, pick_st = opts.st, pick_dir = opts.up ? 1 : 0, pick_liv = clamp(opts.liv, 0, 4), pick_sets = clamp(opts.sets, 1, 2), hour = opts.hour, own_doors = opts.own_doors, fade = 1}
 	env.season = Season(clamp(opts.season, 0, 3)); env.weather = Weather(clamp(opts.weather, 0, 3))
 	env_snap()
 	env.time = 20
