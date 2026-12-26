@@ -19,14 +19,14 @@ import vsg "vinland:vui/sdlgpu"
 WORLD_BIN := #load("../assets/world.bin")
 
 Opts :: struct {
-	shot:            string,
+	shot, tour:      string,
 	w, h:            int,
 	frames, msaa, lineup: int,
 	cam, st, liv, sets: int,
 	s, hour, speed, yaw, pitch, dt: f32,
 	pos:             vec3,
 	look:            [6]f32, // eye and target in the front car's space
-	crowdlog, have_look, have_pos, near, menu, nohud, auto, bench, up: bool,
+	detail, crowdlog, have_look, have_pos, near, menu, nohud, auto, bench, up: bool,
 	season, weather: int,
 	run, quit:       f32,
 	lesson:          int, // 1 + step to show
@@ -39,8 +39,10 @@ parse_args :: proc() {
 		n, _ := strconv.parse_f32(v)
 		switch k {
 		case "shot": opts.shot = v
+		case "tour": opts.tour = v; opts.nohud = true
 		case "size": a, _, b := strings.partition(v, "x"); opts.w, _ = strconv.parse_int(a); opts.h, _ = strconv.parse_int(b)
 		case "frames": opts.frames = int(n)
+		case "detail": opts.detail = true
 		case "crowdlog": opts.crowdlog = true
 		case "lineup": opts.lineup = int(n)
 		case "msaa": opts.msaa = int(n)
@@ -152,7 +154,7 @@ handle :: proc(step: int) { // one combined handle: brake 8..1, neutral, power 1
 
 main :: proc() {
 	parse_args()
-	headless := opts.shot != "" || opts.bench
+	headless := opts.shot != "" || opts.bench || opts.tour != ""
 	if headless do _ = sdl.SetHint("SDL_VIDEO_DRIVER", "offscreen")
 	_ = sdl.SetAppMetadata("Enoden", "1.0", "enoden")
 	if !sdl.Init(headless ? {.VIDEO} : {.VIDEO, .AUDIO, .GAMEPAD}) do die("SDL")
@@ -198,6 +200,7 @@ main :: proc() {
 	cam_set(.Drone)
 	if !headless do audio_init()
 
+	if opts.tour != "" { tour_run(&ctx, &vr, opts.tour); return }
 	if headless { headless_run(&ctx, &vr); return }
 	if opts.cam >= 0 { start_duty(); cam_set(Cam_Mode(opts.cam)); autopilot = opts.auto }
 
@@ -363,7 +366,7 @@ frame :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, in_: ui.Input, dt: f32, mv: v
 	app.fade = min(app.fade + dt * 1.2, 1)
 	view.fade = app.fade
 	view.sat = 1.04
-	render_world(cmd, &f, view, out, f.sun.y > 0 && env.cloud < 1.2)
+	render_world(&cmd, &f, view, out, f.sun.y > 0 && env.cloud < 1.2)
 	if !(opts.nohud && target != nil) {
 		ui.make_current(ctx)
 		ui.begin_frame(ctx, in_, {f32(w) / scale, f32(h) / scale}, scale, f64(env.time))

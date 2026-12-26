@@ -8,6 +8,7 @@ layout(location = 5) in vec4 iPos;   // xyz, scale
 layout(location = 6) in vec4 iPar;   // rotation, height stretch, tint, phase
 layout(location = 0) out vec3 vRel; layout(location = 1) out vec3 vN; layout(location = 2) out vec4 vCol;
 layout(location = 3) out vec2 vUV; layout(location = 4) flat out uvec4 vMat; layout(location = 5) out vec3 vObj; layout(location = 6) flat out vec4 vPar;
+invariant gl_Position;              // the depth pass and the shading pass must agree to the last bit
 void main() {
     float c = cos(iPar.x), s = sin(iPar.x); mat3 r = mat3(c, 0, s, 0, 1, 0, -s, 0, c);
     float fade = 1.0; if (aMat.w == 2u) { float R = float(aMat.y); fade = smoothstep(R, R * .62, length(iPos.xyz - cam.xyz)); }

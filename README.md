@@ -55,6 +55,24 @@ as plain meshes they needed 1.9 GB. `src/scatter.odin` strews grass, loose stone
 the town (`town_map_build`) gives the shaders lamplight and the shade between houses. House styles, parked cars, side
 street poles and lamps are invented, not surveyed.
 
+## Speed
+
+`--tour=DIR` renders nine fixed views, saves a picture of each and times the frame and every pass; add `--detail` to
+see what each kind of object costs. Run it before and after a change to the renderer and compare both the times and
+the pictures. On a Radeon 680M (integrated) at 1920x1080 with 4x MSAA the mean frame is about 17.6 ms.
+
+What keeps it there (`src/gpu.odin`):
+
+- Trains, people, trees and the town within 60 m are drawn depth first, then shaded only where they are seen.
+- `world.frag` is compiled once per part of the scene, so each shader holds only its own materials. The cut-outs of
+  leaves, coats and signs are repeated in the depth shaders (`leaf_z`, `crowd_z`, `blind`): change both together.
+- Leaves come from an atlas baked at start-up, not from noise worked out per pixel.
+- Boxes on facades are drawn with the three faces that can be seen.
+- Shadows take four samples, and four more only at an edge. The far cascade is redrawn every third frame.
+
+Sources: [early depth and discard](https://therealmjp.github.io/posts/to-earlyz-or-not-to-earlyz/),
+[AMD's RDNA performance guide](https://gpuopen.com/learn/rdna-performance-guide/).
+
 ## The crowd
 
 Up to 720 people live near the camera, each an agent with its own body, clothes, manner and errands

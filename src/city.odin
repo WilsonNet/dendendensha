@@ -333,7 +333,7 @@ crown :: proc(b: ^Builder, r: ^Rng, c, rad: vec3, n: int, size: f32, mid: vec3, 
 		tri(b, i0, i1, i2); tri(b, i0, i2, i3)
 	}
 }
-tree_meshes :: proc(b: ^Builder) -> (out: [3][4]Mesh) { // kind, lod (2 = near shadow caster, 3 = far crowns and their shadows)
+tree_meshes :: proc(b: ^Builder) -> (out: [3][5]Mesh) { // kind, lod (2 = near shadow caster, 3 = far crowns and their shadows, 4 = farther)
 	for kind in 0 ..< 3 do for lod in 0 ..< 3 {
 		m0 := u32(len(b.i))
 		r := Rng{u32(77 + kind * 13)}
@@ -359,12 +359,12 @@ tree_meshes :: proc(b: ^Builder) -> (out: [3][4]Mesh) { // kind, lod (2 = near s
 		}
 		out[kind][lod] = {solid = {m0, u32(len(b.i)) - m0}, r = 1.2}
 	}
-	for kind in 0 ..< 3 { // two overlapping lumps
+	for lod in 3 ..= 4 do for kind in 0 ..< 3 { // two overlapping lumps
 		m0 := u32(len(b.i))
 		pen(b, .Foliage, .55, 0, 0, false, .8)
 		q := [3][2][2]vec3{{{{.05, .64, .03}, {.36, .30, .33}}, {{-.10, .50, -.08}, {.27, .22, .30}}}, {{{.08, .60, .02}, {.31, .12, .29}}, {{.12, .80, 0}, {.20, .10, .19}}}, {{{0, .34, 0}, {.44, .38, .42}}, {{.18, .24, .10}, {.32, .26, .34}}}}
-		for e in q[kind] do sphere(b, e[0], e[1], 6, 3, true)
-		out[kind][3] = {solid = {m0, u32(len(b.i)) - m0}, r = 1.2}
+		for e in q[kind] do sphere(b, e[0], e[1], lod == 3 ? 6 : 4, lod == 3 ? 3 : 2, true)
+		out[kind][lod] = {solid = {m0, u32(len(b.i)) - m0}, r = 1.2}
 	}
 	return
 }
