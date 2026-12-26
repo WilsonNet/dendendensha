@@ -1,0 +1,111 @@
+package enoden
+
+import "core:fmt"
+import "core:math"
+import "core:testing"
+import "base:runtime"
+
+// The world outlives each test, so it is kept off the per-test allocator.
+setup :: proc() -> runtime.Allocator {
+	context.allocator = runtime.heap_allocator()
+	if len(world.stations) == 0 { world_load(#load("../assets/world.bin")); plat_table() }
+	return context.allocator
+}
+
+// The autopilot must work a full round trip among six trains without a deadlock, a signal passed at
+// danger or a missed platform, in the dry and in the rain. State is global: one test on one thread.
+@(test)
+full_line :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	for rain in ([]f32{0, .85}) do for dir in ([]f32{1, -1}) do for sets in 1 ..= 2 {
+		sim_start(dir > 0 ? 0 : 14, dir, 12, 0, sets)
+		autopilot = true
+		n := 0
+		worst, late, vmax: f32
+		run := 0
+		stuck: [6]f32
+		for k in 0 ..< 25 * 60 * 100 {
+			sim_step(.04, rain)
+			vmax = max(vmax, player.v)
+			for &o, i in trains { stuck[i] = o.v > .1 ? 0 : stuck[i] + .04; if stuck[i] > 900 { for &q, z in trains do fmt.printfln("  #%d dir %+.0f s %.0f next %d node %d going %d v %.1f doors %.1f cmd %v dwell %.0f target %.1f lim-sig %.0f", z, q.dir, down_s(&q, q.s), q.next, q.node, q.going, q.v, q.doors, q.door_cmd, q.dwell, down_s(&q, stop_target(&q, q.next)), start_sig(q.node, q.dir)); fmt.println(section, berth, hhmm(clock, true)); testing.expectf(t, false, "train %d stands 15 min at %.0f m", i, down_s(&o, o.s)); return } }
+			if k % 25 == 0 do for &a, i in trains do for &b, j in trains do if j > i && a.dir != b.dir { // never head-on on single track
+				x, y := down_s(&a, a.s), down_s(&b, b.s)
+				_, ia := place_of(x); _, ib := place_of(y)
+				if abs(x - y) < 40 && !ia && !ib { testing.expectf(t, false, "trains %d and %d meet at %.0f m", i, j, x); return }
+			}
+			if duty.finished { run += 1; break }
+			free_all(context.temp_allocator)
+		}
+		for r in duty.results { n += 1; worst = max(worst, abs(r.err)); late = max(late, r.late) }
+		if sets == 1 && rain == 0 { fmt.print("late:"); for r in duty.results do fmt.printf(" %d:%.0f", r.st + 1, r.late); fmt.println() }
+		fmt.printfln("rain %.2f dir %+.0f cars %d: %d stops, worst stop error %.2f m, max late %.0f s, top %.1f km/h, clock %s, score %d", rain, dir, sets * 2, n, worst, late, vmax * 3.6, hhmm(clock), duty.score)
+		testing.expect(t, duty.finished, "duty must finish")
+		testing.expect_value(t, n, 14)
+		testing.expect(t, worst < 1.5, "stops within the platform mark")
+		testing.expect(t, vmax * 3.6 < 47, "line speed respected")
+	}
+}
+
+// Drives with the real handle, brake lag, ATS and door interlock, the way a careful person would.
+@(test)
+hand_driven :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	for dir in ([]f32{1, -1}) {
+		sim_start(dir > 0 ? 0 : 14, dir, 9, 0, 2)
+		autopilot = false
+		p := player
+		ats := 0
+		was := false
+		for k in 0 ..< 25 * 60 * 70 {
+			target := stop_target(p, p.next)
+			d := (target - p.s) * p.dir
+			arr, dep := sched(p, p.next)
+			_ = arr
+			if p.door_cmd { p.brake = 5; p.notch = 0; if clock >= dep - 5 do door_toggle() } else if p.doors < .02 && k % 5 == 0 {
+				if duty.served != p.next && p.v < .05 && abs(d) < 3.6 do door_toggle()
+				else {
+					if duty.served == p.next do d = 400
+					_, sd := next_signal(p)
+					asp, _ := next_signal(p)
+					if asp == 0 do d = min(d, sd - 2)
+					vt := min(limit_at(p) - .4, math.sqrt(max(2 * .40 * (d - .2), 0)))
+					path := path_of(p)
+					for o: f32 = 0; o < 140; o += 5 { l := path.lim[idx(path, p.s + p.dir * o)] - .4; vt = min(vt, math.sqrt(l * l + 2 * .45 * max(o - 6, 0))) }
+					e := vt - p.v
+					if e > .5 { p.brake = 0; p.notch = 5 } else if e > -.1 { p.notch = 0; if p.brake > 1 do p.brake -= 1; else do p.brake = d < 100 ? 1 : 0 } else { p.notch = 0; p.brake = clamp(int(-e * 5) + 2, 1, 7) }
+					if p.v < .6 && d > .5 { p.brake = 0; p.notch = 1 }
+					if d < .45 { p.notch = 0; p.brake = 6 }
+				}
+			}
+			sim_step(.04, 0)
+			if p.ats && !was do ats += 1
+			was = p.ats
+			if duty.finished do break
+			free_all(context.temp_allocator)
+		}
+		worst, late: f32
+		for r in duty.results { worst = max(worst, abs(r.err)); late = max(late, r.late) }
+		fmt.print("late:"); for r in duty.results do fmt.printf(" %d:%.0f(%.2f)", r.st + 1, r.late, r.err); fmt.println()
+		fmt.printfln("by hand dir %+.0f: %d stops, worst stop error %.2f m, max late %.0f s, ATS %d, score %d, clock %s", dir, len(duty.results), worst, late, ats, duty.score, hhmm(clock))
+		testing.expect(t, duty.finished, "duty must finish by hand")
+		testing.expect_value(t, len(duty.results), 14)
+		testing.expect(t, late < 90, "timetable is achievable")
+	}
+}
+
+// Every station and direction offered on the title screen must lead to a finished duty.
+@(test)
+every_start :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	for dir in ([]f32{1, -1}) do for st in 0 ..< 15 {
+		if (st == 14 && dir > 0) || (st == 0 && dir < 0) do continue
+		for hour in ([]f64{6, 15.5}) {
+			sim_start(st, dir, hour, 0, 1)
+			autopilot = true
+			for _ in 0 ..< 25 * 60 * 60 { sim_step(.04, 0); if duty.finished do break }
+			want := dir > 0 ? 14 - st : st
+			testing.expectf(t, duty.finished && len(duty.results) == want, "start %d dir %.0f hour %.1f: finished %v, %d of %d stops, stands at %.0f m", st + 1, dir, hour, duty.finished, len(duty.results), want, down_s(player, player.s))
+			free_all(context.temp_allocator)
+		}
+	}
+}

@@ -1,0 +1,161 @@
+#version 450
+#define FSET 3
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+#include "lib.frag.glsl"
+layout(location = 0) in vec3 vRel; layout(location = 1) in vec3 vN; layout(location = 2) in vec4 vCol;
+layout(location = 3) in vec2 vUV; layout(location = 4) flat in uvec4 vMat; layout(location = 5) in vec3 vObj; layout(location = 6) flat in vec4 vPar;
+layout(location = 0) out vec4 oCol; layout(location = 1) out float oDepth;
+
+float line(float d, float w, float aa) { return 1.0 - smoothstep(w - aa, w + aa, abs(d)); }
+float box(vec2 p, vec2 b, vec2 aa) { vec2 q = smoothstep(b + aa, b - aa, abs(p)); return q.x * q.y; }
+
+// Facade: windows laid out on a storey grid. uv is metres along the wall / above its foot.
+void facade(inout Surf s, vec2 uv, float seed, float floors, int style, vec3 rel, float dist) {
+    float ground = 3.0, fl = floor(uv.y / ground), nite = suncol.w;
+    float cw = style == 1 ? 3.2 : style == 2 ? 2.4 : 2.7 + h11(seed * 7.0) * .9;
+    float cx = floor(uv.x / cw); vec2 c = vec2((fract(uv.x / cw) - .5) * cw, mod(uv.y, ground) - 1.55);
+    float r = h12(vec2(cx + seed * 17.0, fl + seed * 5.0)), r2 = h12(vec2(cx * 3.1 + seed * 9.0, fl * 7.7 + seed));
+    vec2 aa = fwidth(uv) * .75 + .004; float far = smoothstep(.25, 1.2, max(aa.x, aa.y));
+    bool top = fl >= floors; vec3 frame = r2 > .5 ? vec3(.75) : vec3(.16, .13, .11);
+    float glass = 0.0, fr = 0.0; vec2 hs = vec2(0);
+    if (!top) {
+        if (style == 1) {                                 // apartments: full-width glazing behind a balcony rail
+            hs = vec2(1.15, 1.0); glass = box(c - vec2(0, -.1), hs, aa); fr = box(c - vec2(0, -.1), hs + .07, aa);
+            float rail = step(c.y, -.25) * step(-1.5, c.y);
+            s.alb = mix(s.alb, s.alb * .82 + .08, rail * .8); s.ao *= 1.0 - .35 * smoothstep(.6, 1.3, c.y);
+            glass *= 1.0 - rail * .9; fr *= 1.0 - rail * .9;
+        } else if (fl < .5 && style == 2) {               // shop front
+            hs = vec2(1.08, 1.12); glass = box(c - vec2(0, -.28), hs, aa); fr = box(c - vec2(0, -.28), hs + .06, aa);
+            vec3 aw = .5 + .5 * cos(6.28 * (h11(seed * 3.3) + vec3(0, .33, .67)));
+            float a = step(1.0, c.y) * step(c.y, 1.4);
+            s.alb = mix(s.alb, mix(aw * .55 + .1, vec3(.8), step(.5, fract(uv.x * 1.4)) * step(.55, r2)), a);
+            s.emi += aw * a * nite * .25;
+        } else if (r > .30) {
+            hs = r2 > .72 ? vec2(.38, .42) : r2 > .3 ? vec2(.82, .58) : vec2(.86, fl < .5 ? 1.0 : .62);
+            vec2 o = vec2(0, hs.y > .9 ? -.4 : 0.0); glass = box(c - o, hs, aa); fr = box(c - o, hs + .06, aa);
+            s.alb *= 1.0 - .3 * box(c - o - vec2(0, -.06), hs + .1, aa + .05) * (1.0 - fr);
+        }
+    }
+    float mull = line(c.x, .025, aa.x) * step(.5, hs.x);
+    s.alb = mix(s.alb, frame, fr); s.rough = mix(s.rough, .45, fr);
+    glass *= 1.0 - mull;
+    float lit = step(.52 - .25 * float(style), h12(vec2(cx + seed * 3.0, fl * 2.0 + seed * 11.0))) * smoothstep(.25, .75, nite);
+    vec3 curtain = mix(vec3(.05, .06, .07), vec3(.52, .49, .44), step(.62, h12(vec2(cx * 1.7, fl + seed * 2.0))) * .55);
+    s.alb = mix(s.alb, curtain, glass); s.rough = mix(s.rough, .06, glass);
+    vec3 lamp = mix(vec3(1., .72, .40), vec3(.85, .93, 1.), step(.72, r2));
+    s.emi += lamp * glass * lit * (.35 + .5 * r) * .55;
+    s.n = normalize(s.n + (h32(vec2(cx, fl) + seed) - .5) * .03 * glass);
+    s.alb = mix(s.alb, s.alb * .92, far);
+}
+
+void main() {
+    float dist = length(vRel); vec3 wp = vRel + cam.xyz; vec3 v = -vRel / dist;
+    vec3 gn = normalize(vN); if (dot(gn, v) < 0.0 && vMat.x != 1u && vMat.x != 13u) gn = -gn;
+    gl_SampleMask[0] = -1;
+    Surf s; s.alb = vCol.rgb * vCol.rgb; s.n = gn; s.emi = vec3(0); s.rough = .7; s.metal = 0.0; s.ao = vCol.a; s.trans = 0.0; s.inside = 0.0;
+    float P = float(vMat.y) / 255.0, night = suncol.w, wet = wx.y, outdoors = 1.0, alpha = 1.0;
+    vec4 nz = texture(tNoise, wp.xz * .11), nl = texture(tNoise, wp.xz * .013);
+    float detail = smoothstep(70.0, 8.0, dist);
+    uint m = vMat.x;
+    if (m == 1u) {                                        // terrain
+        vec2 uv = (wp.xz - map.xy) / map.zw; vec4 L = texture(tLand, uv); vec2 rd = texture(tRoad, uv).rg;
+        float slope = 1.0 - gn.y; float n1 = nz.r, n2 = texture(tNoise, wp.xz * .9).g;
+        float season = truesun.w;
+        vec3 gr = mix(vec3(.052, .078, .026), vec3(.125, .135, .055), n1) * (.7 + n2 * .6);
+        gr = mix(gr, vec3(.24, .19, .09), season > 2.5 ? .65 : season > 1.5 ? .35 : 0.0);
+        vec3 fo = mix(vec3(.028, .05, .016), vec3(.075, .095, .03), n1 * n2 * 2.0);
+        vec3 ur = mix(vec3(.30, .295, .285), vec3(.16, .16, .163), smoothstep(.42, .60, nl.r)) * (.80 + n2 * .4);   // yards: concrete, old asphalt
+        vec2 slab = abs(fract(wp.xz / 3.0) - .5); ur *= 1.0 - .22 * smoothstep(.485, .497, max(slab.x, slab.y)) * detail;
+        ur = mix(ur, gr * 1.05, smoothstep(.47, .60, nl.g * .55 + n1 * .45 + slope * 2.2));                       // gardens and weeds
+        vec3 sa = mix(vec3(.33, .29, .225), vec3(.23, .20, .16), n1) * (.85 + n2 * .3);
+        vec3 a = mix(ur, gr, sat(L.a * 1.5 - .25 + (n1 - .5)));
+        a = mix(a, fo, smoothstep(.25, .6, L.r + (n1 - .5) * .5));
+        float sw = smoothstep(.3, .6, L.g + (n1 - .5) * .3); a = mix(a, sa, sw);
+        float damp = smoothstep(.9, .1, wp.y + n1 * .5) * sw; a *= 1.0 - damp * .55; s.rough = mix(.93, .35, damp);
+        a = mix(a, gr * .85, smoothstep(.05, .16, slope) * (1.0 - sw));
+        a = mix(a, vec3(.20, .18, .15) * (.6 + n2 * .8), smoothstep(.42, .62, slope + n1 * .16 - .06));
+        s.n = bump(gn, wp, .35, 1.1 * detail);
+        float e = (rd.x * 255.0 - 128.0) / 16.0, cl = rd.y * 255.0 / 32.0, aa = max(fwidth(e), .02);
+        float road = (1.0 - smoothstep(-aa, aa, e)) * (1.0 - sw * .85);
+        if (road > 0.0) {
+            vec3 as = vec3(.072, .073, .077) * (.72 + n2 * .55) * (.85 + nl.r * .35);
+            float worn = smoothstep(.42, .7, nl.g); as *= 1.0 + worn * .25;
+            float big = step(rd.y, .9) * step(cl - e, 4.6);   // only the major road's own edge
+            float w = line(e + .22, .075, aa) * big, d = line(cl, .075, aa) * step(.35, fract((wp.x + wp.z) * .1));
+            as = mix(as, vec3(.62), (w + d * big) * smoothstep(.2, .55, n2 + .32) * .85);
+            a = mix(a, as, road); s.rough = mix(s.rough, .82, road); s.n = normalize(mix(s.n, gn, road * .75));
+        } else { float kerb = line(e - .12, .13, aa) * L.b * 1.6 * (1.0 - sw); a = mix(a, vec3(.34, .335, .32), sat(kerb)); }
+        s.alb = a;
+        float pud = smoothstep(.52, .6, nl.r + nz.r * .15) * road * smoothstep(.4, 1.0, wet) * step(.97, gn.y);
+        if (pud > 0.0) { s.rough = mix(s.rough, .04, pud); s.alb *= 1.0 - .6 * pud;
+            vec2 q = wp.xz * 3.0; float t = cam.w * 2.0 + h12(floor(q)) * 6.0; float rr = length(fract(q) - .5) - fract(t) * .5;
+            s.n = normalize(mix(s.n, vec3(0, 1, 0), pud) + vec3(1, 0, 1) * sin(rr * 40.0) * .12 * exp(-abs(rr) * 18.0) * wx.x * pud); }
+    } else if (m == 2u || m == 3u || m == 19u) {          // building walls
+        float grime = texture(tNoise, vec2(vUV.x * .06 + P, vUV.y * .02)).r; float siding = m == 2u ? line(fract(vUV.y * 3.3) - .5, .06, fwidth(vUV.y * 3.3)) : 0.0;
+        s.alb *= .80 + .35 * grime; s.alb *= 1.0 - siding * .18 * step(.5, h11(P * 91.0)) * detail;
+        s.ao *= smoothstep(-.4, 2.2, vUV.y) * .45 + .55; s.rough = .85;
+        facade(s, vUV, P * 255.0, float(vMat.z), m == 3u ? 1 : m == 19u ? 2 : 0, vRel, dist);
+    } else if (m == 4u) {                                 // kawara tiles
+        vec2 t = vUV * vec2(3.6, 3.9); float aa = fwidth(t.x) + fwidth(t.y); float k = smoothstep(1.4, .4, aa);
+        float wv = sin(t.x * 6.283), row = fract(t.y);
+        s.alb *= (.78 + .3 * h12(floor(t))) * mix(1.0, .62 + .38 * smoothstep(0.0, .22, row) , k); s.alb *= .8 + nl.r * .4;
+        vec3 tx = normalize(cross(vec3(0, 1, 0), gn) + 1e-4); s.n = normalize(gn + tx * cos(t.x * 6.283) * .35 * k); s.rough = .42 + .2 * nz.g;
+    } else if (m == 5u) { s.alb *= .75 + .4 * nz.r; s.rough = .8; float c = sin(vUV.x * 25.0) * smoothstep(.12, .03, fwidth(vUV.x)); s.n = normalize(gn + normalize(cross(gn, vec3(.3, .1, 1))) * c * .25 * P);
+    } else if (m == 6u) {                                 // ballast: cells as stones
+        vec2 q = wp.xz * 1.9; vec4 a = texture(tNoise, q * .5), b = texture(tNoise, q * .5 + vec2(.0025, 0)), c = texture(tNoise, q * .5 + vec2(0, .0025));
+        float k = smoothstep(60.0, 5.0, dist); s.n = normalize(gn - vec3(b.b - a.b, 0, c.b - a.b) * 5.0 * k);
+        s.alb = mix(vec3(.20, .165, .135), vec3(.33, .30, .27), a.a) * (.55 + a.b * .75); s.alb = mix(s.alb, vec3(.20, .12, .075), sat(1.0 - abs(vUV.x) * .9) * .45); s.rough = .95;
+    } else if (m == 7u || m == 18u) { float g = texture(tNoise, vUV * vec2(.9, .06)).g; s.alb *= .55 + g * .8; s.n = bump(gn, wp, .8, .8 * detail); s.rough = m == 18u ? .6 : .9;
+    } else if (m == 8u) { float top = smoothstep(.7, .95, gn.y); s.metal = .9 * top; s.alb = mix(vec3(.13, .075, .045) * (.7 + nz.g * .6), vec3(.62, .61, .6), top); s.rough = mix(.85, .22, top);
+    } else if (m == 9u) { float g = texture(tNoise, (abs(gn.y) > .5 ? wp.xz : vec2(wp.x + wp.z, wp.y)) * .17).r; s.alb *= .68 + g * .55; s.alb *= 1.0 - .3 * smoothstep(.5, .9, texture(tNoise, vec2((wp.x + wp.z) * .2, wp.y * .012)).r) * step(abs(gn.y), .5); s.n = bump(gn, wp, .5, .5 * detail); s.rough = .9;
+    } else if (m == 11u) {                                // brick
+        vec2 b = vUV * vec2(4.4, 13.0); b.x += .5 * mod(floor(b.y), 2.0); vec2 f = fract(b); float k = smoothstep(.7, .15, fwidth(b.y));
+        float mor = max(line(f.y, .09, .04), line(f.x, .035, .02)) * k; s.alb = mix(vec3(.30, .11, .065) * (.5 + h12(floor(b)) * .8), vec3(.30, .28, .25), mor); s.alb *= .6 + nz.r * .6; s.rough = .9; s.n = bump(gn, wp, .6, .6 * detail);
+    } else if (m == 13u) {                                // foliage
+        float hgt = vCol.r;
+        if (vMat.z == 1u) {                               // a spray of leaves drawn on a card
+            vec2 q = fract(vUV) - .5, id0 = floor(vUV); float px = max(length(fwidth(vUV)), 1e-4), k = smoothstep(.10, .03, px), a = 0.0, tone = 0.0;
+            float N = vMat.w == 1u ? 9.0 : 6.0; vec2 g = (q + .5) * N, gi = floor(g);
+            for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) {
+                vec2 id = gi + vec2(x, y); vec3 r = h32(id + id0 * 13.0); vec2 c = id + .5 + (r.xy - .5) * .8, d = g - c;
+                if (length(c / N - .5) > .46) continue;
+                float an = r.z * 6.283; d = mat2(cos(an), sin(an), -sin(an), cos(an)) * d; if (vMat.w == 1u) d *= vec2(.75, 3.2);
+                float l = length(vec2(d.x * .85, d.y * 1.7 + d.x * d.x * .5)); float m = smoothstep(.62 + px * N, .62 - px * N, l);
+                if (m > a) { a = m; tone = r.x * .7 + .3 * step(0.0, d.y); }
+            }
+            float blob = smoothstep(.50, .30, length(q) + (texture(tNoise, vUV * .35).g - .5) * .35);
+            a = mix(blob, a, k); if (a < .12) discard;
+            gl_SampleMask[0] = (1 << int(a * 4.0 + h12(gl_FragCoord.xy) * .9 + .1)) - 1; if (gl_SampleMask[0] == 0) discard;
+            s.n = normalize(gn + (h32(gi + id0 * 7.0) - .5) * .7 * k); s.ao = vCol.a * mix(1.0, .72 + tone * .5, k);
+        } else s.ao = vCol.a;
+        float n = texture(tNoise, vObj.xz * .21 + vObj.y * .17).g, k = texture(tNoise, vObj.xy * .53 + vObj.z * .39).g;
+        float rim = dot(gn, v); if (vMat.z == 0u) { if (dist < 220.0 && rim < .42 && n * .6 + k * .6 < .72 - rim * .9) discard; s.n = normalize(gn + (vec3(n, k, fract(n * 7.0 + k)) - .5) * 1.3); } float t = vPar.x;
+        vec3 c = mix(vec3(.040, .072, .018), vec3(.120, .155, .042), t * .7 + n * .3);
+        float se = truesun.w; if (se < .5) c = mix(c, vec3(.75, .47, .50), step(.86, t)); else if (se > 1.5 && se < 2.5) c = mix(c, mix(vec3(.42, .10, .03), vec3(.45, .28, .04), fract(t * 9.0)), step(.45, t)); else if (se > 2.5) c = mix(c, vec3(.16, .13, .08), step(.6, t) * .8);
+        s.alb = c * (.55 + k * .8) * (vMat.z == 0u ? .45 : 1.0); s.trans = .6; s.rough = .62; s.ao *= .40 + .60 * hgt;
+    } else if (m == 12u) {                                // glazing (alpha blended pass)
+        s.alb = vec3(.02, .028, .03); s.rough = .04; alpha = mix(.18, .92, pow(1.0 - abs(dot(gn, v)), 3.0)); s.n = normalize(gn + (nz.rgb - .5) * .006);
+        if (vMat.y > 0u) alpha *= .30;
+    } else if (m == 14u) { vec2 q = fract(vUV / .3) - .5; float d = smoothstep(.13, .09, length(fract(vUV * 13.33) - .5) * .35 + .0) ; s.alb = vec3(.62, .42, .03) * (.75 + nz.r * .35); s.alb *= 1.0 - .25 * max(line(q.x, .49, .01) < .5 ? 1.0 : 0.0, 0.0); s.alb *= .85 + .3 * d * detail; s.rough = .75;
+    } else if (m == 15u) { vec4 t = texture(tSign, vUV); s.alb = t.rgb * t.rgb; s.rough = .4; s.emi = s.alb * P * (vMat.z == 1u ? 1.2 : night * .85); if (t.a < .4) discard;
+        if (dot(normalize(vN), v) < 0.0) { s.alb = vec3(.32, .33, .33); s.emi = vec3(0); }   // bare metal behind
+    } else if (m == 16u) { float on = vMat.z == 0u ? night : vMat.z == 1u ? 1.0 : vMat.z == 2u ? vPar.x : vMat.z == 3u ? vPar.y : vMat.z == 4u ? vPar.z : vPar.w; s.emi = s.alb * P * 14.0 * on; s.alb *= .35; s.rough = .3;
+    } else if (m == 17u) {                                // coach enamel
+        s.rough = .20 + .12 * nz.g; s.n = normalize(gn + (texture(tNoise, vObj.zy * .35).rgb - .5) * .02); float dust = smoothstep(1.7, .7, vObj.y); s.alb = mix(s.alb, vec3(.16, .13, .10), dust * .30); s.rough += dust * .25;
+    } else if (m == 20u) { s.metal = .85; s.rough = .35 + P * .5; s.alb *= .8 + nz.g * .3;
+    } else if (m == 21u) { s.rough = .16; if (vObj.y < .32) { s.rough = .8; }
+    } else if (m == 22u) {                                // saloon interior: lit by its own lamps
+        s.inside = 1.0; s.rough = .6; float lamp = vPar.y; s.emi = s.alb * vec3(1., .93, .8) * lamp * (.30 + .35 * sat(gn.y * .5 + .5)); outdoors = 0.0;
+    } else if (m == 23u) {                                // plant bed / grass strip
+        float n = texture(tNoise, wp.xz * .8).g; s.alb *= .5 + n; s.rough = .95; s.trans = .3;
+    } else if (m == 24u) {                                // stone paving between street rails
+        vec2 q = vUV * vec2(1.6, 1.1); q.x += .5 * mod(floor(q.y), 2.0); vec2 f = fract(q); s.alb *= .75 + .4 * h12(floor(q)); s.alb *= 1.0 - .4 * max(line(f.x, .03, .02), line(f.y, .03, .02)) * detail; s.rough = .85;
+    } else s.rough = max(P, .05);
+    if (outdoors > .5 && m != 12u && m != 16u) {          // rain darkens and smooths upward faces
+        float up = sat(gn.y * 1.2 + .15); s.alb *= 1.0 - wet * .35 * up; s.rough = mix(s.rough, s.rough * .35 + .03, wet * up * .85);
+    }
+    if (m == 17u || m == 22u || (vMat.w == 1u && m == 0u)) s.ao *= 1.0 - headd.w * .95;   // rolling stock in the tunnel; headd.w is per view
+    vec3 c = shade(s, vRel, dist, gn);
+    oCol = vec4(fog(c, vRel, dist), alpha); oDepth = dist;
+}
