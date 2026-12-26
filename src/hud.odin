@@ -20,6 +20,7 @@ App :: struct {
 	pick_dir:  int, // 0 down, 1 up
 	pick_liv:  int,
 	pick_sets: int,
+	own_doors: bool, // the driver works the doors instead of the conductor
 	hour:      f32,
 	fps:       f32,
 	warp:      bool,
@@ -95,7 +96,7 @@ drive_ui :: proc() {
 						}
 					}
 					if !at_stop && dist < 100 do rail.stop_tape("h-44 w-full", {distance = dist, span = 100, tolerance = 1, brake_distance = t.v * t.v / (2 * .72)})
-					else do ui.text(at_stop ? (t.door_cmd ? "D closes doors" : "Release brake") : dist > 999 ? fmt.tprintf("stop in %.1f km", dist / 1000) : fmt.tprintf("stop in %d m", int(dist)), "text-sm font-bold text-rail-cream tabular-nums")
+					else do ui.text(at_stop ? door_hint(t) : dist > 999 ? fmt.tprintf("stop in %.1f km", dist / 1000) : fmt.tprintf("stop in %d m", int(dist)), "text-sm font-bold text-rail-cream tabular-nums")
 				}
 			}
 		}
@@ -129,7 +130,7 @@ drive_ui :: proc() {
 				if !at_stop && dist < 100 do rail.stop_tape("h-full w-24", {distance = dist, span = 100, tolerance = 1, brake_distance = t.v * t.v / (2 * .72)})
 				else if ui.div("flex w-24 flex-col items-center justify-center gap-1") {
 					ui.text(at_stop ? "Berthed" : dist > 999 ? fmt.tprintf("%.1f km", dist / 1000) : fmt.tprintf("%d m", int(dist)), "text-lg font-bold text-rail-cream tabular-nums")
-					ui.text(at_stop ? (t.door_cmd ? "D closes doors" : "Release brake") : "to the stop", "text-xs text-rail-cream/75")
+					ui.text(at_stop ? door_hint(t) : "to the stop", "text-xs text-rail-cream/75")
 				}
 				rail.controller("h-full w-28", {power = t.notch, power_max = NOTCHES, brake = t.brake, brake_max = BRAKES})
 			}
@@ -219,7 +220,7 @@ toast_ui :: proc() {
 
 ROMAN := [15]string{"Fujisawa", "Ishigami", "Yanagikōji", "Kugenuma", "Shōnankaigankōen", "Enoshima", "Koshigoe", "Kamakurakōkōmae", "Shichirigahama", "Inamuragasaki", "Gokurakuji", "Hase", "Yuigahama", "Wadazuka", "Kamakura"}
 
-KEYS := [?][2]string{{"W / S", "Handle: power up, power down and brake"}, {"X", "Neutral"}, {"Space", "Emergency brake"}, {"D", "Doors"}, {"H", "Horn"}, {"T (hold)", "Pass time while standing"}, {"F", "Autopilot"}, {"1 to 7", "Cab, chase, lineside, passenger, aerial, bogie, free"}, {"Right drag", "Look around"}, {"Wheel", "Zoom"}, {"Arrows, PgUp / PgDn", "Fly in the free camera"}, {"K / L", "Next weather / season"}, {"[ and ]", "Move the sun"}, {"Tab", "Cab: small, full or no HUD"}, {"M", "Mute"}, {"F11", "Fullscreen"}, {"Esc", "Pause"}}
+KEYS := [?][2]string{{"W / S", "Handle: power up, power down and brake"}, {"X", "Neutral"}, {"Space", "Emergency brake"}, {"D", "Doors, if you work them yourself"}, {"H", "Horn"}, {"T (hold)", "Pass time while standing"}, {"F", "Autopilot"}, {"1 to 7", "Cab, chase, lineside, passenger, aerial, bogie, free"}, {"Right drag", "Look around"}, {"Wheel", "Zoom"}, {"Arrows, PgUp / PgDn", "Fly in the free camera"}, {"K / L", "Next weather / season"}, {"[ and ]", "Move the sun"}, {"Tab", "Cab: small, full or no HUD"}, {"M", "Mute"}, {"F11", "Fullscreen"}, {"Esc", "Pause"}}
 @(private = "file")
 keys_list :: proc() {
 	if ui.div("grid grid-cols-[150px_1fr] gap-x-4 gap-y-1.5") do for k in KEYS { ui.text(k[0], "text-sm font-bold text-rail-brass"); ui.text(k[1], "text-sm text-rail-cream") }
@@ -320,6 +321,10 @@ menu_ui :: proc() {
 					}
 				}
 				if ui.div("flex gap-2") { if seg("2 cars", app.pick_sets == 1) do app.pick_sets = 1; if seg("4 cars", app.pick_sets == 2) do app.pick_sets = 2 }
+			}
+			if ui.div("flex flex-col gap-1.5") {
+				head("Doors")
+				if ui.div("flex gap-2") { if seg("Conductor, as on the line", !app.own_doors) do app.own_doors = false; if seg("I work them", app.own_doors) do app.own_doors = true }
 			}
 			if ui.div("flex flex-col gap-1.5") {
 				if ui.div("flex justify-between") { head("Time of day"); ui.text(hhmm(f64(app.hour) * 3600), "text-sm font-bold text-rail-brass tabular-nums") }

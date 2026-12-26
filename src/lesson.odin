@@ -120,9 +120,9 @@ lesson_step :: proc(dt: f32) {
 	case .Dials:
 		L.title, L.body, L.key, L.hold, L.point = "Two things to watch", "The big dial is your speed in km/h. In the dial to its left, the red needle is brake force. More red means more braking.", "Enter", true, .Speed
 	case .Doors:
-		L.title, L.body, L.key, L.point = "Close the doors", "Passengers are on board. The train takes no power until the first lamp, 戸閉, is lit.", "D", .Lamp_Doors
-		if !t.door_cmd { L.key = ""; L.body = "Closing. Wait for the first lamp, 戸閉." }
-		if t.doors < .02 && !t.door_cmd do go(.Signal)
+		L.title, L.body, L.key, L.point = "Wait for the lamp, then the buzzer", "Your conductor at the back watches the passengers and closes the doors. You wait: the bell rings, the doors shut, the first lamp, 戸閉, lights.", "", .Lamp_Doors
+		if t.cue == .Check do L.body = "The lamp is lit, so the doors are shut. Now the conductor checks the platform. Wait for the buzzer."
+		if t.cue == .Cleared do go(.Signal)
 	case .Signal:
 		a, _ := next_signal(t)
 		L.title, L.point = "Look at the signal", .Signal
@@ -159,16 +159,16 @@ lesson_step :: proc(dt: f32) {
 		L.title, L.body, L.want, L.point = d > 0 ? fmt.tprintf("Stop at the marker: %.0f m", d) : "Stop at the marker", fmt.tprintf("%s. Follow the handle number. Brake early, then ease off as you slow.", s), w, t.v > 3 ? .Brake_Dial : .Stop_Mark
 		if t.v < .02 && abs(d) < 3.6 do go(.Open)
 	case .Open:
-		L.title, L.body, L.want = "You stopped it", fmt.tprintf("%d cm from the marker. Keep the brake on so it stays put, then open the doors.", int(abs(d) * 100)), -5
-		if t.brake < 4 { L.key = "S"; L.point = .Brake_Valve } else do L.key = "D"
+		L.title, L.body, L.want = "You stopped it", fmt.tprintf("%d cm from the marker. Keep the brake on so it stays put, and the conductor opens the doors.", int(abs(d) * 100)), -5
+		if t.brake < 4 { L.key = "S"; L.point = .Brake_Valve }
 		if duty.served == 1 { L.errs[0] = duty.results[len(duty.results) - 1].err; go(.Alone) }
 	case .Alone:
 		L.title = "Once more, on your own"
 		switch {
-		case t.door_cmd || t.doors > .02 && leaving:
-			if t.doors < .95 && t.door_cmd { L.body = "Next stop Yanagikōji. Let the passengers on first." } else { L.body = "Next stop Yanagikōji. Doors, brake off, power, coast, brake. I only watch the handle."; L.key = t.door_cmd ? "D" : "" }
+		case leaving && t.cue != .Cleared:
+			L.body, L.point = t.cue == .Check ? "Lamp lit. Wait for the buzzer." : "Next stop Yanagikōji. Wait for the lamp and the buzzer, then brake off, power, coast, brake. I only watch the handle.", .Lamp_Doors
 		case t.brake > 0 && leaving && t.v < .05: L.body, L.want, L.key = "Release the brake.", 0, "W"
-		case !leaving && t.v < .02 && abs(d) < 3.6: L.body, L.key, L.want = "Brake on, doors open.", t.brake < 4 ? "S" : "D", -5
+		case !leaving && t.v < .02 && abs(d) < 3.6: L.body, L.key, L.want = "Keep the brake on. The conductor opens the doors.", t.brake < 4 ? "S" : "", -5
 		case:
 			w, s := coach(t, d)
 			L.body, L.want = fmt.tprintf("%s. %d m to go.", s, int(max(d, 0))), w

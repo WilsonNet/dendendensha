@@ -20,6 +20,8 @@ Audio :: struct {
 	bell_t, buzz_t, chime_t, kite_t: f32,
 	last_bc:                         f32,
 	ats_t:                           f32,
+	dep_on:                          bool, // the station's departure bell
+	dep, bell_ph:                    f32,
 }
 audio: Audio
 
@@ -30,6 +32,7 @@ audio_init :: proc() {
 	audio.rng = 99
 	audio.chime_t = 9
 	audio.kite_t = 5
+	audio.buzz_t = 9
 	if audio.stream != nil do _ = sdl.ResumeAudioStreamDevice(audio.stream)
 }
 thump :: proc(g: f32) { for &t in audio.thump do if t.t > .3 || t.g == 0 { t = {0, g}; return } }
@@ -111,6 +114,11 @@ audio_step :: proc(dt: f32, si: Sound_In) {
 		mix_ := math.lerp(ext, a.lp[8] * 1.1 + bell * .25, a.cab) + math.lerp(train, a.lp[9] * .9 + train * .25, a.cab) * g
 		a.chime_t += K // door chime
 		if a.chime_t < 1.2 { u := a.chime_t; mix_ += (sn(u * (u < .45 ? 988 : 784)) * math.exp(-math.mod(u, .45) * 5)) * .10 * g }
+		a.dep += ((a.dep_on ? 1 : 0) - a.dep) * q * 6
+		{ ring := .55 + .45 * sn(a.bell_ph * 19); a.bell_ph += K; if a.bell_ph > 60 do a.bell_ph -= 60
+			mix_ += (sn(a.bell_ph * 1244) + sn(a.bell_ph * 1862) * .6 + sn(a.bell_ph * 3110) * .25) * ring * a.dep * .045 * (1 - a.cab * .55) * g }
+		a.buzz_t += K // the conductor's buzzer, heard in the cab
+		if a.buzz_t < .7 do mix_ += saw(a.buzz_t * 172) * smooth(0, .01, a.buzz_t) * smooth(.7, .66, a.buzz_t) * .11 * a.cab
 		a.ats_t -= K
 		if a.ats_t > 0 do mix_ += sn(a.ats_t * 1100) * (math.mod(a.ats_t, .16) < .08 ? .08 : 0)
 		o := math.tanh(mix_ * 1.35) * (a.mute ? 0 : a.vol)

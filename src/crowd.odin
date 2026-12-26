@@ -54,6 +54,7 @@ agents: [AGENTS]Agent
 crowd_reset :: proc() {
 	agents = {}
 	st_on, tr_on, tr_dir, seats, door_t = {}, {}, {}, {}, {}
+	doorway = {}
 	resize(&spot_used, len(wait_spots))
 	for &s in spot_used do s = false
 }
@@ -432,7 +433,11 @@ aboard_step :: proc(a: ^Agent, me: int, dt: f32) {
 	}
 	if a.slot < 0 {
 		a.slot = seat_take(a.train, a.car)
-		if a.slot < 0 { a.want = avoid(a, me, true) * .3; if a.dest == t.next do return; a.slot = -1; return }
+		if a.slot < 0 { // full: stand in the aisle, clear of the doorway
+			steer(a, me, {(hash1(me * 5) - .5) * .7, clamp(door_z(a.door % 2) + (hash1(me * 3) - .5) * 3.6, 1.2, 10)})
+			a.slot = -1
+			return
+		}
 		a.mood_t = 0
 	}
 	p, f, sit := seat_at(a.slot)
@@ -469,6 +474,7 @@ platform_step :: proc(a: ^Agent, me: int, dt: f32) {
 				d := linalg.length(door_at(s.train, k, 1.9, 0) - a.pos) + n * 1.1
 				if d < best { best = d; a.door = k }
 			}
+			if tr.cue == .Bell && (best > 5 || tr.cue_t > BELL_TIME) do return // too late for this one
 			a.place, a.train = .Queue, s.train
 			tickets += 1; a.ticket = tickets
 			a.side = linalg.dot(a.pos - door_at(s.train, a.door, 1.9, 0), door_at(s.train, a.door, 1.9, 1) - door_at(s.train, a.door, 1.9, 0)) > 0 ? 1 : -1
@@ -506,7 +512,7 @@ platform_step :: proc(a: ^Agent, me: int, dt: f32) {
 		a.goal = door_at(a.train, a.door, 2.05 + f32(row) * .50, a.side * (.92 + .10 * f32(row)))
 		l := steer(a, me, a.goal, true, 1.15)
 		face_to(a, door_at(a.train, a.door, 1.0, 0))
-		if row == 0 && l < .9 && tr.doors > .85 && getting_off == 0 && door_t[a.train][a.door] <= 0 { a.place = .Board; door_t[a.train][a.door] = .55; if a.act[1] == .Umbrella do a.act[1] = .None }
+		if row == 0 && l < .9 && tr.doors > .85 && !(tr.cue == .Bell && tr.cue_t > LAST_ON) && getting_off == 0 && door_t[a.train][a.door] <= 0 { a.place = .Board; door_t[a.train][a.door] = .55; if a.act[1] == .Umbrella do a.act[1] = .None }
 	case .Board:
 		if a.train < 0 { a.place = .Wait; break }
 		ti := a.train
@@ -704,7 +710,7 @@ crowd_step :: proc(dt_: f32) {
 			crossing_step(&a, i, dt)
 			bd: f32 = 200
 			for k in 0 ..< len(trains) do if tr_on[k] { q := (bodies[k][0].m * vec4{0, 1.8, CAR_L, 1}).xyz; if d := linalg.length(q.xz - a.pos); d < bd { bd = d; mark = q; seen = true } }
-		case .Crew: crew_step(&a, dt)
+		case .Crew: crew_step(&a, i, dt)
 		}
 		if a.place == .None do continue
 		if horn && a.place != .Aboard && a.place != .Crew && linalg.length(front.xz - a.pos) < 60 { // heads turn, small hands go to ears
@@ -716,9 +722,18 @@ crowd_step :: proc(dt_: f32) {
 		forge.actor_step(&a, dt)
 		if a.gaze == .Shut do a.blink = 1
 	}
+	for &w in doorway do w = {}
+	for &a in agents do if a.train >= 0 && a.train < len(doorway) {
+		w := &doorway[a.train]
+		#partial switch a.place {
+		case .Queue: w.coming += 1
+		case .Board: { q := linalg.inverse(bodies[a.train][a.door / 2].m) * vec4{a.pos.x, a.y, a.pos.y, 1}; if abs(q.x) < 1.9 do w.inside += 1; else do w.coming += 1 }
+		case .Aboard: if abs(a.pos.x) > 1.12 do w.inside += 1; else if a.rising && trains[a.train].door_cmd do w.coming += 1
+		}
+	}
 }
 @(private = "file")
-crew_step :: proc(a: ^Agent, dt: f32) {
+crew_step :: proc(a: ^Agent, me: int, dt: f32) {
 	t := &trains[a.train]
 	a.push = {0, 0, t.a * (a.car % 2 == 0 ? 1 : -1)}
 	if a.car == 0 && a.sit_want > .5 {
@@ -728,9 +743,14 @@ crew_step :: proc(a: ^Agent, dt: f32) {
 		if off { a.act[1] = .Point; a.reach[1] = {-.4, 1.5, 9}; a.gaze = .Ahead } else do a.act[1] = .Levers
 		a.look_at = {.12 * math.sin(a.t * .5), .05}
 	} else {
-		a.gaze = .Wander
-		a.act = {.None, t.v < .1 && t.doors > .02 && !t.door_cmd ? .Point : .None}
-		a.reach[1] = {-4, 1.4, 5}
+		// the conductor stands at the side window of the rear cab for as long as the doors are in use
+		watch := t.cue != .Riding && t.cue != .Cleared
+		sx := open_side(t, a.car)
+		steer(a, me, {watch ? sx * .72 : -.35, CAR_L - 1.15})
+		a.face = watch ? sx * math.PI / 2 : 0
+		a.gaze = watch ? .Ahead : .Wander
+		a.act = {.None, t.cue == .Closing || t.cue == .Check ? .Point : .None} // "doors closed, clear"
+		a.reach[1] = {0, 1.4, 6}
 	}
 }
 

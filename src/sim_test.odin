@@ -48,13 +48,15 @@ full_line :: proc(t: ^testing.T) {
 	}
 }
 
-// Drives with the real handle, brake lag, ATS and door interlock, the way a careful person would.
+// Drives with the real handle, brake lag, ATS and door interlock, the way a careful person would: down with a
+// conductor, up working the doors alone.
 @(test)
 hand_driven :: proc(t: ^testing.T) {
 	context.allocator = setup()
 	for dir in ([]f32{1, -1}) {
 		sim_start(dir > 0 ? 0 : 14, dir, 9, 0, 2)
 		autopilot = false
+		app.own_doors = dir < 0
 		p := player
 		ats := 0
 		was := false
@@ -63,8 +65,8 @@ hand_driven :: proc(t: ^testing.T) {
 			d := (target - p.s) * p.dir
 			arr, dep := sched(p, p.next)
 			_ = arr
-			if p.door_cmd { p.brake = 5; p.notch = 0; if clock >= dep - 5 do door_toggle() } else if p.doors < .02 && k % 5 == 0 {
-				if duty.served != p.next && p.v < .05 && abs(d) < 3.6 do door_toggle()
+			if p.door_cmd { p.brake = 5; p.notch = 0; if own_doors() && clock >= dep - 5 do door_toggle() } else if (p.cue == .Cleared || p.cue == .Riding) && k % 5 == 0 {
+				if duty.served != p.next && p.v < .05 && abs(d) < 3.6 { p.brake = 5; p.notch = 0; if own_doors() do door_toggle() }
 				else {
 					if duty.served == p.next do d = 400
 					_, sd := next_signal(p)
@@ -134,7 +136,6 @@ lesson_works :: proc(t: ^testing.T) {
 			if sloppy && L.step == .Stop && L.retries == 0 { player.brake, player.notch = 0, 0; continue }
 			p := handle_pos(player)
 			if L.want != NO_ADVICE && L.want != p { p += L.want > p ? 1 : -1; if p <= 0 || player.doors < .02 { player.notch = max(p, 0); player.brake = max(-p, 0) } }
-			else if L.key == "D" do door_toggle()
 			overran |= L.retries > 0
 			free_all(context.temp_allocator)
 		}
@@ -144,6 +145,48 @@ lesson_works :: proc(t: ^testing.T) {
 		testing.expect_value(t, lesson.retries, sloppy ? 1 : 0)
 		lesson.on = false
 	}
+}
+
+// The conductor closes when the doorways are empty, buzzes only with the doors shut, and leaves about on time. A
+// driver working the doors alone who shuts them on somebody sees them open again.
+@(test)
+doors_wait :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	signs_build()
+	track_build()
+	crowd_on = true
+	defer crowd_on = false
+	env.season, env.weather = .Autumn, .Clear
+	for own in ([]bool{false, true}) do for st in ([]int{3, 5, 11}) {
+		app.own_doors = own
+		sim_start(st, 1, 8, 0, 2)
+		autopilot = false
+		_, dep := sched(player, st)
+		if own do clock += 25 // close while people are still getting on
+		cue := player.cue
+		cleared, shut_on := f64(0), 0
+		seen: bit_set[Cue]
+		for k in 0 ..< 25 * 80 {
+			if own && k > 25 * 4 && player.cue == .Open && doorway[0].inside > 0 && duty.faults == 0 do door_toggle()
+			sim_step(.04, 0)
+			view.pos = at(path_of(player), player.s) + {0, 2, 0}
+			crowd_step(.04)
+			seen += {player.cue}
+			if player.cue != cue && player.cue == .Closing && !own && doorway[0].inside > 0 do shut_on += 1
+			if player.cue == .Cleared && cue != .Cleared { cleared = clock; testing.expect(t, player.doors < .02, "buzzer with a door open") }
+			cue = player.cue
+			free_all(context.temp_allocator)
+			if cue == .Cleared || own && duty.faults > 0 && player.doors > .9 do break
+		}
+		fmt.printfln("doors %s at %d: cues %v, buzzer %+.0f s, shut on somebody %d, faults %d, reopened %d", own ? "own" : "conductor", st + 1, seen, cleared - dep, shut_on, duty.faults, player.reopened)
+		if own do testing.expect(t, duty.faults == 1 && player.door_cmd, "doors open again")
+		else {
+			testing.expect(t, cleared > 0 && cleared - dep < 20 && cleared - dep > -3, "leaves about on time")
+			testing.expect_value(t, shut_on, 0)
+			testing.expect(t, seen >= {.Open, .Bell, .Closing, .Check, .Cleared}, "every step of the procedure")
+		}
+	}
+	app.own_doors = false
 }
 
 // A full stop at Enoshima in the morning: people get off, others get on, nobody is stuck or inside another.

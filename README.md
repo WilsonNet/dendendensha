@@ -18,7 +18,7 @@ then one stop on your own with a coach that shows the right handle position.
 | --- | --- |
 | W / S | Handle one step: power P1 to P5, neutral, brake B1 to B7 |
 | X, Space | Neutral, emergency brake |
-| D | Doors (only at the stop marker; they close from 12 s before departure) |
+| D | Doors, if you chose to work them yourself (only at the stop marker; they close from 12 s before departure) |
 | H | Horn |
 | T (hold) | Pass time while standing |
 | F | Autopilot |
@@ -31,7 +31,9 @@ then one stop on your own with a coach that shows the right handle position.
 
 Gamepad: shoulder buttons move the handle, A horn, B emergency, X doors, Y camera, right stick looks.
 
-Follow the speed boards, brake to the stop marker, open the doors, leave on time. ATS brakes the train
+Follow the speed boards, brake to the stop marker, keep the brake on. The conductor works the doors, as on the real
+line: wait for the door lamp, then the buzzer, then leave. [docs/doors.md](docs/doors.md) has the procedure and its
+sources; the title screen lets you work the doors yourself. ATS brakes the train
 if it passes the limit or runs at a red signal. Trains meet at Kugenuma, Enoshima, Minegahara signal
 station, Inamuragasaki and Hase, so a late departure holds up the others.
 

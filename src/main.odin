@@ -43,6 +43,7 @@ parse_args :: proc() {
 		case "size": a, _, b := strings.partition(v, "x"); opts.w, _ = strconv.parse_int(a); opts.h, _ = strconv.parse_int(b)
 		case "frames": opts.frames = int(n)
 		case "detail": opts.detail = true
+		case "doors": app.own_doors = v == "own"
 		case "crowdlog": opts.crowdlog = true
 		case "lineup": opts.lineup = int(n)
 		case "msaa": opts.msaa = int(n)
@@ -147,7 +148,7 @@ handle :: proc(step: int) { // one combined handle: brake 8..1, neutral, power 1
 	pos := t.brake > 0 ? -t.brake : t.notch
 	pos = clamp(pos + step, -BRAKES + 1, NOTCHES)
 	if t.emg do return
-	if pos > 0 && t.doors > .02 { say("Close the doors first", 2); pos = 0 }
+	if pos > 0 && t.doors > .02 { say(own_doors() ? "Close the doors first" : "Doors are open: wait for the lamp and the buzzer", 2); pos = 0 }
 	t.notch = max(pos, 0)
 	t.brake = max(-pos, 0)
 }
@@ -275,7 +276,7 @@ main :: proc() {
 			horn ||= sdl.GetGamepadButton(pad, .SOUTH)
 		}
 		audio.horn_on = horn
-		app.warp = driving && !lesson.on && ks[int(sdl.Scancode.T)] && player.v < .05 && (player.door_cmd || player.going < 0)
+		app.warp = driving && !lesson.on && ks[int(sdl.Scancode.T)] && player.v < .05 && (player.cue == .Open || player.cue == .Check || player.going < 0)
 		if app.mode != .Paused && !(app.mode == .Drive && lesson.on && lesson.hold) do advance(dt, app.warp ? 10 : 1)
 		else if app.mode == .Drive do app.pulse += dt
 		if app.mode == .Drive do lesson_step(dt)
@@ -297,6 +298,10 @@ advance :: proc(dt: f32, times: int) {
 	env.time += dt
 	view.wiper = env.rain > .1 ? damp(view.wiper, math.sin(env.time * 3.1) * .8, 14, dt) : damp(view.wiper, -1.9, 3, dt)
 	for t, i in trains { @(static) prev: [6]bool; if t.player && t.door_cmd != prev[i] do audio.chime_t = 0; prev[i] = t.door_cmd }
+	@(static) cue: Cue
+	if player.cue != cue && player.cue == .Cleared && !own_doors() do audio.buzz_t = 0
+	cue = player.cue
+	audio.dep_on = player.cue == .Bell
 	@(static) ats: bool
 	if player.ats && !ats do audio.ats_t = 1
 	ats = player.ats
@@ -331,7 +336,7 @@ key_down :: proc(win: ^sdl.Window, k: sdl.Scancode, rep: bool) {
 	case .SPACE: if !autopilot { player.notch = 0; player.brake = BRAKES }
 	case .D: if !autopilot do door_toggle()
 	case .RETURN: lesson_enter()
-	case .F: if lesson.on { say("The autopilot is off during the lesson", 2); return }; autopilot = !autopilot; player.notch = 0; player.brake = autopilot ? 0 : (player.v < .1 ? 5 : 0); player.dwell = duty.served == player.next ? 15 : 0
+	case .F: if lesson.on { say("The autopilot is off during the lesson", 2); return }; autopilot = !autopilot; player.notch = 0; player.brake = autopilot ? 0 : (player.v < .1 ? 5 : 0)
 	case ._1, ._2, ._3, ._4, ._5, ._6, ._7: cam_set(Cam_Mode(int(k) - int(sdl.Scancode._1)))
 	case .C: cam_set(Cam_Mode((int(cam.mode) + 1) % 7))
 	case .TAB: if !app.hud { app.hud = true; app.full = false } else if !app.full && cam.mode == .Cab do app.full = true; else do app.hud = false // cab: small, full, off
@@ -391,7 +396,7 @@ headless_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer) {
 		if opts.s >= 0 {
 			t := player
 			t.s = to_path(t.dir, opts.s)
-			t.door_cmd = false; t.doors = 0; t.brake = 0; t.bc = 0
+			t.door_cmd = false; t.doors = 0; t.cue = .Riding; t.brake = 0; t.bc = 0
 			t.v = opts.speed / 3.6; t.notch = opts.speed > 0 ? 3 : 0
 			for i in 0 ..< 15 { k := t.dir > 0 ? i : 14 - i; if (stop_target(t, k) - t.s) * t.dir > -2 { t.next = k; break } }
 			node, inside := place_of(opts.s)

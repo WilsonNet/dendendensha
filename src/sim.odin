@@ -24,6 +24,10 @@ Train :: struct {
 	bc, mr, amps:                 f32,  // brake cylinder and main reservoir kPa, motor current
 	doors:                        f32,  // 0 shut .. 1 open
 	door_cmd:                     bool,
+	cue:                          Cue,  // how far the stop has come, see doors.odin
+	cue_t:                        f32,
+	reopened:                     int,
+	caught:                       bool,
 	side:                         f32,  // open side, along increasing chainage
 	next:                         int,  // station index
 	t0:                           f64,  // departure of this service from its terminus
@@ -48,6 +52,7 @@ Duty :: struct {
 	msg:        string,
 	msg_t:      f32,
 	jolts:      int,
+	faults:     int, // doors shut on somebody, or left before the buzzer
 	over_t:     f32,
 	finished:   bool,
 	served:     int, // station whose doors were opened last
@@ -106,6 +111,7 @@ sim_start :: proc(st: int, dir: f32, hour: f64, liv, sets: int) {
 	player = &trains[0]
 	player.door_cmd = true
 	player.doors = 1
+	player.cue = .Open
 	player.side = dir > 0 ? stops[st].side_down : stops[st].side_up
 	player.next = st
 	clear(&duty.results)
@@ -267,11 +273,13 @@ sim_step :: proc(dt, rain: f32) {
 		arr, dep := sched(&t, t.next)
 		target := stop_target(&t, t.next)
 		stopped := t.v < .02
-		berthed := stopped && abs(t.s - target) < (t.player && !autopilot ? 3.6 : .6)
+		berthed := stopped && abs(t.s - target) < (t.player && !autopilot || t.cue != .Riding ? 3.6 : .6)
 		last := (t.dir > 0 && t.next == 14) || (t.dir < 0 && t.next == 0)
 		drive := t.player && !autopilot
 		ready := !t.door_cmd && t.doors < .02
-		lim := authority(&t, id, drive ? true : (!berthed || (clock >= dep && ready)))
+		if drive && own_doors() do own_doors_step(&t, id, dt)
+		else do conductor_step(&t, id, berthed, last, !drive || t.going >= 0, dt)
+		lim := authority(&t, id, drive ? true : (!berthed || (clock >= dep && t.cue == .Cleared)))
 		if drive {
 			ats_check(&t, lim, dt)
 			step_player(&t, dt, rain)
@@ -280,32 +288,31 @@ sim_step :: proc(dt, rain: f32) {
 				late := f32(clock - arr)
 				err := (t.s - target) * t.dir
 				pts := int(clamp(60 - abs(err) * 22, 0, 60)) + int(clamp(30 - max(late - 15, 0) * .25, 0, 30)) + max(10 - duty.jolts * 5, 0)
+				pts = max(pts - duty.faults * 10, 0)
 				append(&duty.results, Result{t.next, err, late, pts})
 				duty.score += pts
-				duty.jolts = 0
+				duty.jolts, duty.faults = 0, 0
 				say(abs(err) < .35 ? "Perfect stop" : abs(err) < 1.2 ? "Good stop" : "Stopped off the mark", 4)
 				if last do duty.finished = true
 			}
-			if duty.served == t.next && !last && ready && (t.s - target) * t.dir > 6 do t.next += n
+			if duty.served == t.next && !last && ready && (t.s - target) * t.dir > 6 { t.next += n; t.cue = .Riding }
+			if (t.cue == .Closing || t.cue == .Check) && t.v > .3 && !own_doors() { t.cue = .Cleared; duty.faults += 1; say("You left before the conductor's buzzer", 4) }
+			if t.cue == .Riding && stopped && !berthed && duty.served != t.next && abs(t.s - target) < 30 && duty.msg_t <= 0 && !lesson.on do say((target - t.s) * t.dir > 0 ? "Short of the stop marker: doors stay shut" : "Past the stop marker: doors stay shut", 3)
 			if !t.door_cmd && duty.served != t.next && (t.s - target) * t.dir > 14 && !last { say("Station overrun", 4); append(&duty.results, Result{t.next, 99, 0, 0}); duty.served = t.next; t.next += n }
 		} else {
 			step_auto(&t, lim, target, dt)
 			t.notch = t.amps > 0 ? 4 : 0
 			t.brake = t.bc > 0 ? 3 : 0
 			if berthed {
-				t.dwell += dt
 				if last && t.dwell > 40 && !t.player { turn(&t); continue }
-				if t.player && duty.served != t.next { duty.served = t.next; append(&duty.results, Result{t.next, (t.s - target) * t.dir, f32(clock - arr), 0}) }
-				t.door_cmd = t.dwell > .8 && (clock < dep - 7 || t.dwell < 14) && !(t.dwell > 14 && clock > dep - 7)
-				if last do t.door_cmd = t.dwell > .8
-				t.side = t.dir > 0 ? stops[t.next].side_down : stops[t.next].side_up
-				if clock >= dep && t.dwell > 20 && t.doors < .02 && !last && t.going >= 0 { t.next += n; t.dwell = 0 }
-				else if clock >= dep && t.dwell > 20 && t.doors < .02 && !last { // mid-section stop already owns the road
+				if t.player && t.door_cmd && duty.served != t.next { duty.served = t.next; append(&duty.results, Result{t.next, (t.s - target) * t.dir, f32(clock - arr), 0}) }
+				if clock >= dep && t.cue == .Cleared && !last && t.going >= 0 { t.next += n; t.cue = .Riding; t.dwell = 0 }
+				else if clock >= dep && t.cue == .Cleared && !last { // mid-section stop already owns the road
 					k, in_ := place_of(down_s(&t, t.s)); _ = k
-					if !in_ { t.next += n; t.dwell = 0 }
+					if !in_ { t.next += n; t.cue = .Riding; t.dwell = 0 }
 				}
 			}
-			if t.player && last && berthed do duty.finished = true
+			if t.player && last && berthed && t.door_cmd do duty.finished = true
 		}
 		t.s += t.v * t.dir * dt
 		t.odo += t.v * dt
@@ -331,8 +338,9 @@ turn :: proc(t: ^Train) { // change ends at a terminus
 	t.going = -1
 	t.dwell = 0
 	t.v = 0
+	t.door_cmd, t.cue = false, .Riding
 }
-player_turn :: proc() { turn(player); duty.served = player.next; duty.finished = false; player.door_cmd = true; player.side = player.dir > 0 ? stops[0].side_down : stops[14].side_up; clear(&duty.results); duty.score = 0 }
+player_turn :: proc() { turn(player); duty.served = player.next; duty.finished = false; player.door_cmd, player.cue = true, .Open; player.side = player.dir > 0 ? stops[0].side_down : stops[14].side_up; clear(&duty.results); duty.score = 0 }
 
 @(private = "file")
 ats_check :: proc(t: ^Train, lim, dt: f32) {
@@ -350,24 +358,6 @@ ats_check :: proc(t: ^Train, lim, dt: f32) {
 	} else if was && !t.emg do t.brake = min(t.brake, 5)
 	if d < -1 && t.going < 0 do t.emg = true
 	if t.emg && t.v == 0 { t.emg = false; t.brake = 7 }
-}
-
-door_toggle :: proc() {
-	t := player
-	if t.v > .05 { say("Doors are locked while moving", 2); return }
-	if t.door_cmd {
-		_, dep := sched(t, t.next)
-		if clock < dep - 12 && !duty.finished && !lesson.on { say("Wait for departure time (hold T to pass time)", 3); return }
-		t.door_cmd = false
-		return
-	}
-	target := stop_target(t, t.next)
-	if abs(t.s - target) > 3.6 {
-		say((target - t.s) * t.dir > 0 ? "Short of the stop marker" : "Past the stop marker", 3)
-		return
-	}
-	t.side = t.dir > 0 ? stops[t.next].side_down : stops[t.next].side_up
-	t.door_cmd = true
 }
 
 @(private = "file")
