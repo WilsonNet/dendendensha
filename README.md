@@ -37,7 +37,8 @@ sources; the title screen lets you work the doors yourself. ATS brakes the train
 if it passes the limit or runs at a red signal. Trains meet at Kugenuma, Enoshima, Minegahara signal
 station, Inamuragasaki and Hase, so a late departure holds up the others.
 
-`--msaa=1` or `--size=1280x720` helps slower GPUs. `--shot=out.png --cam=2 --station=8 --hour=16`
+When the GPU cannot keep 60 frames a second, the scene is drawn smaller and enlarged; the HUD stays sharp.
+`--scale=1` turns that off, `--scale=.77` fixes it, and `--msaa=1` helps slower GPUs further. `--shot=out.png --cam=2 --station=8 --hour=16`
 renders one frame without a window.
 
 ## Making models
@@ -54,17 +55,30 @@ Terrain, roads, building outlines and trees come from the baked map; what stands
 Buildings within 90 m of the line (`src/facade.odin`) get cladding, sash windows with rooms behind them, balconies,
 laundry, shop fronts, gutters and air conditioners. Their parts are instanced boxes of 32 bytes (`src/kit.odin`);
 as plain meshes they needed 1.9 GB. `src/scatter.odin` strews grass, loose stones and rail fastenings, and a map of
-the town (`town_map_build`) gives the shaders lamplight and the shade between houses. House styles, parked cars, side
-street poles and lamps are invented, not surveyed.
+the town (`town_map_build`) gives the shaders lamplight and the shade between houses. House styles, side
+street poles, lamps and where cars are parked are invented, not surveyed.
+
+The cars are ones sold in Japan, built from published sizes: [docs/vehicles.md](docs/vehicles.md) says which shapes are
+measured and which are estimated.
+
+Reflections are not traced. `shaders/lib.frag.glsl` works out what a shining surface would see from the sky, the lie of
+the land (`src/horizon.odin` keeps the height of the skyline in eight directions) and a made-up street front, so paint
+and glass show houses and sky for the price of a few texture reads.
 
 ## Speed
 
 `--tour=DIR` renders nine fixed views, saves a picture of each and times the frame and every pass; add `--detail` to
 see what each kind of object costs. Run it before and after a change to the renderer and compare both the times and
-the pictures. On a Radeon 680M (integrated) at 1920x1080 with 4x MSAA the mean frame is about 17.6 ms.
+the pictures. On a Radeon 680M (integrated) at 1920x1080 with 4x MSAA the mean frame is about 16.8 ms.
 
 What keeps it there (`src/gpu.odin`):
 
+- What the town hides is not drawn: `src/conceal.odin` keeps the skyline around the eye, taken low, and skips every
+  block, tree and facade that stays below it. `--nocull` turns it off, for comparing.
+- Cars have four levels of detail, picked by their size on the screen.
+- The lit picture is stored in 32 bits a pixel, half of what it was, which 4x multisampling feels.
+- `src/dynres.odin` times frames and draws the scene at 100, 85, 77 or 70 % size. `upscale.frag` and `sharpen.frag`
+  bring it back up.
 - Trains, people, trees and the town within 60 m are drawn depth first, then shaded only where they are seen.
 - `world.frag` is compiled once per part of the scene, so each shader holds only its own materials. The cut-outs of
   leaves, coats and signs are repeated in the depth shaders (`leaf_z`, `crowd_z`, `blind`): change both together.
@@ -92,7 +106,7 @@ the station, the season and the rain; what they wear is researched in [docs/ward
 - Derived: speed limits come from curve radius, and the timetable from the 14 minute headway and the
   37 minute trip. Neither is the operator's official data.
 - Invented: building facades and heights where the map has none, shop names, platform details, garden
-  walls, passengers and traffic. The five train types share one body with their own
+  walls, passengers, and the mix and movements of traffic. The five train types share one body with their own
   front, livery, roof gear and saloon; the instrument panel is one design, based on photographs of older cars.
 - Shaders are compiled to SPIR-V, so it runs on Vulkan (developed on Linux).
 

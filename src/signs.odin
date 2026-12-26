@@ -33,6 +33,7 @@ WHITE :: vec3{0.96, 0.96, 0.94}
 
 signs_build :: proc() {
 	forge.atlas_init(&signs, ATLAS, ATLAS_H, FONT_SANS, FONT_SERIF)
+	vehicle_signs()
 	for st, i in world.stations { // station name boards
 		cell(fmt.tprintf("st%d", i), 400, 180)
 		fill(0, 0, 400, 180, WHITE)

@@ -21,8 +21,9 @@ WORLD_BIN := #load("../assets/world.bin")
 Opts :: struct {
 	shot, tour:      string,
 	w, h:            int,
-	frames, msaa, lineup: int,
+	frames, msaa, lineup, parked: int,
 	cam, st, liv, sets: int,
+	scale: f32, // of the resolution; 0 = by load
 	s, hour, speed, yaw, pitch, dt: f32,
 	pos:             vec3,
 	look:            [6]f32, // eye and target in the front car's space
@@ -46,6 +47,9 @@ parse_args :: proc() {
 		case "doors": opts.own_doors = v == "own"
 		case "crowdlog": opts.crowdlog = true
 		case "lineup": opts.lineup = int(n)
+		case "nocull": skyline.off = true
+		case "scale": if v == "auto" { opts.scale = 0 } else { opts.scale = n; for q, i in SCALES do if abs(q - n) < .03 do dynres.tier = i }
+		case "parked": opts.parked = int(n)
 		case "msaa": opts.msaa = int(n)
 		case "cam": opts.cam = int(n) - 1
 		case "station": opts.st = int(n) - 1
@@ -177,7 +181,7 @@ main :: proc() {
 	terrain_build(); stage(&t0, "terrain")
 	buildings_build(); stage(&t0, "buildings")
 	track_build(); stage(&t0, "track")
-	streets_build(); lanes_build(); landmarks_build(); trees_build(); scatter_build(); town_map_build(); stage(&t0, "scenery")
+	streets_build(); lanes_build(); landmarks_build(); trees_build(); parking_clear(); scatter_build(); town_map_build(); horizon_upload(); conceal_build(); stage(&t0, "scenery")
 	flatten(); stage(&t0, "upload")
 	signals_init()
 	traffic_init()
@@ -204,6 +208,8 @@ main :: proc() {
 	if opts.tour != "" { tour_run(&ctx, &vr, opts.tour); return }
 	if headless { headless_run(&ctx, &vr); return }
 	if opts.cam >= 0 { start_duty(); cam_set(Cam_Mode(opts.cam)); autopilot = opts.auto }
+	if opts.scale == 0 do dynres_start(60)
+	defer dynres_stop()
 
 	last := time.tick_now()
 	in_: ui.Input
@@ -259,7 +265,7 @@ main :: proc() {
 		now := time.tick_now()
 		dt := clamp(f32(time.duration_seconds(time.tick_diff(last, now))), .0005, .1)
 		last = now
-		if opts.quit > 0 && env.time > 20 + opts.quit { fmt.printfln("closing after %.0f s, %.0f fps, %.0f m run", opts.quit, app.fps, player.odo); app.quit = true }
+		if opts.quit > 0 && env.time > 20 + opts.quit { fmt.printfln("closing after %.0f s, %.0f fps, GPU %.1f ms at %.0f%% of %d x %d after %d changes, %.0f m run", opts.quit, app.fps, dynres.ema, SCALES[dynres.tier] * 100, gpu.ow, gpu.oh, dynres.moves, player.odo); app.quit = true }
 		app.fps = damp(app.fps, 1 / dt, 2, dt)
 		ks := sdl.GetKeyboardState(nil)
 		driving := app.mode == .Drive
@@ -359,13 +365,14 @@ frame :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, in_: ui.Input, dt: f32, mv: v
 		if !sdl.WaitAndAcquireGPUSwapchainTexture(cmd, gpu.win, &out, &w, &h) || out == nil { _ = sdl.SubmitGPUCommandBuffer(cmd); sdl.Delay(8); return true }
 		scale = sdl.GetWindowPixelDensity(gpu.win)
 	}
-	targets_resize(w, h)
+	targets_resize(w, h, dynres_step())
 	f: Frame_U
 	cam_step(dt, mv)
 	if opts.have_pos { view.pos = opts.pos; view.dir = dir_of(opts.yaw, opts.pitch); view.cab = false; view.rain_glass = 0 }
 	if opts.near { p := path_of(player); d := tan_at(p, player.s) * player.dir; view.pos = at(p, player.s) + d * 7 + right_of(d) * 2.6 + {0, 2.4, 0}; e := at(p, player.s - player.dir * 1.5) + {0, 1.7, 0} - view.pos; l := length3(e); view.dir = e / l; view.cab = false }
 	if opts.have_look { b: [4]Body; bg: [6]mat4; train_bodies(player, &b, &bg); q := opts.look; e, t := (b[0].m * vec4{q[0], q[1], q[2], 1}).xyz, (b[0].m * vec4{q[3], q[4], q[5], 1}).xyz; view.pos = e; view.dir = linalg.normalize(t - e); view.cab = cam.mode == .Cab && opts.look[2] > CAB_BACK; view.near = .03; view.fov = 50 * math.RAD_PER_DEG; view.rain_glass = 0 }
-	if opts.lineup > 0 { view.pos = LINE_O + {0, 1.55, 6.6}; view.dir = linalg.normalize(vec3{0, -.06, -1}); view.fov = 36 * math.RAD_PER_DEG; view.near = .05; view.cab = false; view.rain_glass = 0 }
+	if opts.parked > 0 { q := &parked[opts.parked % len(parked)]; e := q.pos + q.fwd * 4.6 + linalg.cross(vec3{0, 1, 0}, q.fwd) * (opts.parked % 2 == 0 ? 2.9 : -2.9); e.y = ground(e.x, e.z) + 1.45; view.pos = e; view.dir = linalg.normalize(q.pos + {0, .75, 0} - e); view.fov = 46 * math.RAD_PER_DEG; view.near = .05; view.cab = false; view.rain_glass = 0 }
+	if opts.lineup > 0 && !opts.have_pos { view.pos = LINE_O + {0, 1.55, 6.6}; view.dir = linalg.normalize(vec3{0, -.06, -1}); view.fov = 36 * math.RAD_PER_DEG; view.near = .05; view.cab = false; view.rain_glass = 0 }
 	env_step(&f, dt)
 	scene_draw(&f, dt)
 	app.fade = min(app.fade + dt * 1.2, 1)
@@ -383,7 +390,7 @@ frame :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, in_: ui.Input, dt: f32, mv: v
 		vsg.draw(vr, ctx, dl, cmd, p, i32(w), i32(h))
 		sdl.EndGPURenderPass(p)
 	}
-	_ = sdl.SubmitGPUCommandBuffer(cmd)
+	frame_submit(cmd)
 	return true
 }
 

@@ -56,7 +56,7 @@ tour_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, dir: string) {
 		app.pick_st, app.pick_dir, app.hour = v.st - 1, 1 if v.st == 15 else 0, v.hour
 		env.season, env.weather = v.season, v.weather
 		env_snap(); env.time = 20; env.exposure = 0
-		start_duty(); cam_set(v.cam); autopilot = true
+		start_duty(); cam_set(v.cam); autopilot = true; app.fade = 1
 		for x: f32 = 0; x < v.run; x += .04 { view.pos = at(path_of(player), player.s) + {0, 2, 0}; advance(.04, 1); free_all(context.temp_allocator) }
 		whole, cpu: [dynamic]f32
 		defer { delete(whole); delete(cpu) }
@@ -92,7 +92,7 @@ tour_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, dir: string) {
 		total += m
 		fmt.printf("%-11s %6.2f %6.2f |", v.name, m, typical(cpu[:]))
 		for p in Prof_Part do fmt.printf(" %6.2f", typical(prof.ms[p][:]))
-		fmt.printfln("  %5.2f", f32(gpu.drawn_tris) / 1e6)
+		fmt.printfln("  %5.2f  %d of %d hidden", f32(gpu.drawn_tris) / 1e6, skyline.hidden, skyline.tested)
 		save_png(tex, u32(opts.w), u32(opts.h), strings.concatenate({dir, "/", v.name, ".png"}, context.temp_allocator))
 	}
 	fmt.printfln("mean frame %.2f ms", total / len(TOUR))

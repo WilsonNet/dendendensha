@@ -347,15 +347,32 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 		a := signal_aspect(s)
 		push_draw(M.signal, frame_mat(s.pos, s.face, {0, 1, 0}), 1, {a == 0 ? 1 : 0, a == 1 ? 1 : 0, a == 2 ? 1 : 0, 0})
 	}
-	for &c in cars do if c.alive && linalg.length(c.pos - eye) < 520 {
-		w, l: f32 = 0, 1.2
-		_ = w
-		a, z := ground(c.pos.x + c.fwd.x * l, c.pos.z + c.fwd.z * l), ground(c.pos.x - c.fwd.x * l, c.pos.z - c.fwd.z * l)
-		push_draw(M.vehicle[c.kind], frame_mat(c.pos, c.fwd + {0, clamp((a - z) / (2 * l), -.25, .25), 0}, {0, 1, 0}), c.tint)
+	place :: proc(k: Vehicle, pos, fwd: vec3) -> mat4 { // standing on both axles
+		v := &models.vehicle[k]
+		p, q := pos + fwd * v.axle[0], pos + fwd * v.axle[1]
+		p.y, q.y = ground(p.x, p.z), ground(q.x, q.z)
+		d := p - q
+		d.y = clamp(d.y, -.25 * abs(v.axle[0] - v.axle[1]), .25 * abs(v.axle[0] - v.axle[1]))
+		side := linalg.normalize(linalg.cross(vec3{0, 1, 0}, fwd)) * v.track * .5
+		l, r := pos + side, pos - side
+		yl, yr := ground(l.x, l.z), ground(r.x, r.z)
+		up := linalg.normalize(vec3{0, 1, 0} - side * (clamp(yl - yr, -.25, .25) / (2 * linalg.dot(side, side))))
+		return frame_mat({pos.x, max((yl + yr) / 2, q.y + (p.y - q.y) * -v.axle[1] / (v.axle[0] - v.axle[1])), pos.z}, d, up)
 	}
-	for &c in parked do if abs(c.pos.x - eye.x) < 170 && abs(c.pos.z - eye.z) < 170 {
-		a, z := ground(c.pos.x + c.fwd.x * 1.3, c.pos.z + c.fwd.z * 1.3), ground(c.pos.x - c.fwd.x * 1.3, c.pos.z - c.fwd.z * 1.3)
-		push_draw(M.vehicle[c.kind], frame_mat(c.pos, c.fwd + {0, (a - z) / 2.6, 0}, {0, 1, 0}), c.tint)
+	if opts.lineup % 10 == 9 do vehicle_lineup(eye)
+	for &c, i in cars do if c.alive && linalg.length(c.pos - eye) < 520 {
+		m := place(c.kind, c.pos, c.fwd)
+		dark: f32 = env.lights_on ? 1 : 0
+		vehicle_draw(c.kind, m, eye, c.tint, c.flake, dark, c.brake, i, c.roll, c.steer)
+		if dark > 0 && env.night > .2 do push_draw(M.beam, m * translate({0, 0, M.vehicle[c.kind].len / 2}), 1, {env.night, 0, 0, 0}, false)
+	}
+	for &c, i in parked do if abs(c.pos.x - eye.x) < 330 && abs(c.pos.z - eye.z) < 330 {
+		m := place(c.kind, c.pos, c.fwd)
+		vehicle_draw(c.kind, m, eye, c.tint, c.flake, -1, false, i * 5)
+		if (c.kind == .HiAce || c.kind == .Every || c.kind == .Jimny) && i % 3 == 0 && linalg.length(c.pos - eye) < 120 { // off to the waves
+			h := hash1(i + 77)
+			push_draw(M.board, m * translate({.18, M.vehicle[c.kind].h + .07, -.1}), h < .6 ? vec3{.93, .92, .87} : h < .8 ? {.90, .72, .30} : {.35, .62, .70})
+		}
 	}
 	crowd_gather(eye, lamp)
 	for i in 0 ..< 34 { // surfers waiting for a set off Shichirigahama and Koshigoe

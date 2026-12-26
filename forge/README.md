@@ -7,6 +7,7 @@ simulator's rolling stock is made with it; the package itself knows nothing abou
 | --- | --- |
 | `mesh.odin` | `Builder`, `pen` (material, colour, wear), `quad`, `box`, `tube`, `sphere`, transforms |
 | `shape.odin` | `lathe`, `pipe`, `bend`, `coil`, `rbox`, `screw`, `loft`, `hull`; skins on any surface with exact cut-outs, trims, gaskets, panes, decals; `bake_all` for ambient occlusion |
+| `coach.odin` | `coach`: a car body from its side, front and plan outlines, shrink-wrapped at any grid size, with glass, lamps and panel gaps cut in (`Cut`) |
 | `paint.odin` | `Atlas` with named cells: `fill`, `disc`, `stroke`, `text`, `mottle`, `ghost` for lettering without a ground |
 | `rig.odin` | `Rig`: parts with turn, slide and stretch joints driven by named inputs, springs, keyframe clips |
 | `figure.odin` | People: a skeleton with free proportions (`Shape`), manner (`Style`), `Actor` motion from a wished velocity, gaze, gesture and seat, `figure_solve` for the bones, `bind` to tie clothes to them |

@@ -9,6 +9,8 @@ import "core:slice"
 import sdl "vendor:sdl3"
 
 HDR :: sdl.GPUTextureFormat.R16G16B16A16_FLOAT
+SCENE :: sdl.GPUTextureFormat.R11G11B10_UFLOAT // the lit picture: half the size, which 4x multisampling feels
+DIST :: ZF // 1 / distance; 16 bits would streak the ambient occlusion of far walls
 ZF :: sdl.GPUTextureFormat.R32_FLOAT
 DEPTH :: sdl.GPUTextureFormat.D32_FLOAT
 SHADOW_SIZE :: 4096
@@ -45,7 +47,7 @@ Wire :: struct { a, b: vec4 }
 Wire_Chunk :: struct { lo, hi: vec3, rng: Range }
 
 Scene_Part :: enum { Moving, Crowd, Town, Kits, Trees, Strewn, Sky, Water, Wires, Glass, Rain }
-Pipe :: enum { World, Moving, Inst, Leaf_Z, Blind, Strewn, Glass, Sky, Water, Wire, Rain, Shadow, Shadow_Inst, Crowd, Shadow_Crowd, Crowd_Z, Kit, Shadow_Kit, Shadow_Clear, Sky_Lut, Ao, Down, Up_Add, Post }
+Pipe :: enum { World, Moving, Inst, Leaf_Z, Blind, Strewn, Glass, Sky, Water, Wire, Rain, Shadow, Shadow_Inst, Crowd, Shadow_Crowd, Crowd_Z, Kit, Shadow_Kit, Shadow_Clear, Sky_Lut, Ao, Down, Up_Add, Post, Post_Small, Upscale, Sharpen }
 
 Gpu :: struct {
 	dev:                                       ^sdl.GPUDevice,
@@ -54,7 +56,8 @@ Gpu :: struct {
 	msaa:                                      sdl.GPUSampleCount,
 	pipe:                                      [Pipe]^sdl.GPUGraphicsPipeline,
 	w, h:                                      u32,
-	ms_col, ms_z, ms_depth, col, z, ao, shadow_tex, sky, noise, leaf, sign, land, road, height: ^sdl.GPUTexture,
+	ow, oh:                                    u32, // size of the picture on the screen; w and h are what is drawn
+	ms_col, ms_z, ms_depth, col, z, ao, ldr, big, shadow_tex, sky, noise, leaf, sign, land, road, height, horizon: ^sdl.GPUTexture,
 	bloom:                                     [BLOOM_LEVELS]^sdl.GPUTexture,
 	s_lin, s_rep, s_cmp, s_near, s_sky, s_aniso: ^sdl.GPUSampler,
 	vb, ib, inst, wires, kits, water_vb, water_ib: ^sdl.GPUBuffer,
@@ -104,6 +107,8 @@ gpu: Gpu
 @(private = "file") S_AO := #load("../shaders/spv/ao.frag.spv")
 @(private = "file") S_DOWN := #load("../shaders/spv/down.frag.spv")
 @(private = "file") S_UP := #load("../shaders/spv/up.frag.spv")
+@(private = "file") S_UPSCALE := #load("../shaders/spv/upscale.frag.spv")
+@(private = "file") S_SHARPEN := #load("../shaders/spv/sharpen.frag.spv")
 @(private = "file") S_POST := #load("../shaders/spv/post.frag.spv")
 
 die :: proc(what: string) { fmt.panicf("%s: %s", what, sdl.GetError()) }
@@ -138,7 +143,7 @@ make_pipe :: proc(d: Pipe_Desc) -> ^sdl.GPUGraphicsPipeline {
 		at_[0] = {0, 0, .FLOAT3, 0}
 		na = 1
 		if !d.pos_only {
-			at_[1] = {1, 0, .BYTE4_NORM, u32(offset_of(Vertex, nrm))}
+			at_[1] = {1, 0, .SHORT2_NORM, u32(offset_of(Vertex, nrm))}
 			at_[2] = {2, 0, .UBYTE4_NORM, u32(offset_of(Vertex, col))}
 			at_[3] = {3, 0, .FLOAT2, u32(offset_of(Vertex, uv))}
 			at_[4] = {4, 0, .UBYTE4, u32(offset_of(Vertex, mat))}
@@ -158,7 +163,7 @@ make_pipe :: proc(d: Pipe_Desc) -> ^sdl.GPUGraphicsPipeline {
 	if d.blend || d.add {
 		ct[0].blend_state = {enable_blend = true, src_color_blendfactor = d.add ? .ONE : .SRC_ALPHA, dst_color_blendfactor = d.add ? .ONE : .ONE_MINUS_SRC_ALPHA, color_blend_op = .ADD, src_alpha_blendfactor = .ONE, dst_alpha_blendfactor = .ONE, alpha_blend_op = .ADD}
 	}
-	ct[1].format = ZF
+	ct[1].format = DIST
 	if d.blend && !d.write do ct[1].blend_state = {enable_color_write_mask = true, color_write_mask = {}}
 	if d.blind do for &c in ct do c.blend_state = {enable_color_write_mask = true, color_write_mask = {}}
 	p := sdl.CreateGPUGraphicsPipeline(gpu.dev, {
@@ -224,7 +229,7 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 		g.out_fmt = sdl.GetGPUSwapchainTextureFormat(g.dev, win)
 	}
 	g.msaa = msaa >= 4 ? ._4 : msaa == 2 ? ._2 : ._1
-	if g.msaa != ._1 && (!sdl.GPUTextureSupportsSampleCount(g.dev, HDR, g.msaa) || !sdl.GPUTextureSupportsSampleCount(g.dev, ZF, g.msaa)) do g.msaa = ._1
+	if g.msaa != ._1 && (!sdl.GPUTextureSupportsSampleCount(g.dev, SCENE, g.msaa) || !sdl.GPUTextureSupportsSampleCount(g.dev, DIST, g.msaa)) do g.msaa = ._1
 
 	smp :: proc(f: sdl.GPUFilter, a: sdl.GPUSamplerAddressMode, aniso: f32 = 0, cmp := false) -> ^sdl.GPUSampler {
 		return sdl.CreateGPUSampler(gpu.dev, {min_filter = f, mag_filter = f, mipmap_mode = f == .LINEAR ? .LINEAR : .NEAREST, address_mode_u = a, address_mode_v = a, address_mode_w = a, max_lod = 16, max_anisotropy = aniso, enable_anisotropy = aniso > 0, enable_compare = cmp, compare_op = .LESS_OR_EQUAL})
@@ -233,7 +238,7 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	g.s_cmp, g.s_aniso = smp(.LINEAR, .CLAMP_TO_EDGE, 0, true), smp(.LINEAR, .CLAMP_TO_EDGE, 8)
 	g.s_sky = sdl.CreateGPUSampler(g.dev, {min_filter = .LINEAR, mag_filter = .LINEAR, mipmap_mode = .LINEAR, address_mode_u = .REPEAT, address_mode_v = .CLAMP_TO_EDGE, address_mode_w = .REPEAT, max_lod = 16})
 
-	W := Pipe_Desc{vs = S_WORLD_V, fs = S_WORLD_F, vu = 2, fsmp = 7, fu = 1, verts = true, color = HDR, mrt = true, depth = true, write = true, cmp = .GREATER_OR_EQUAL, ms = true}
+	W := Pipe_Desc{vs = S_WORLD_V, fs = S_WORLD_F, vu = 2, fsmp = 8, fu = 1, verts = true, color = SCENE, mrt = true, depth = true, write = true, cmp = .GREATER_OR_EQUAL, ms = true}
 	g.pipe[.World] = make_pipe(W)
 	d := W
 	d.fs, d.blind = S_BLIND_F, true
@@ -260,11 +265,11 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	d.fs = S_TRAIN_F
 	d.blend, d.write = true, false
 	g.pipe[.Glass] = make_pipe(d)
-	d = {vs = S_FULL, fs = S_SKY, fsmp = 7, fu = 1, color = HDR, mrt = true, depth = true, cmp = .GREATER_OR_EQUAL, ms = true}
+	d = {vs = S_FULL, fs = S_SKY, fsmp = 8, fu = 1, color = SCENE, mrt = true, depth = true, cmp = .GREATER_OR_EQUAL, ms = true}
 	g.pipe[.Sky] = make_pipe(d)
-	d = {vs = S_WATER_V, fs = S_WATER_F, vu = 1, fsmp = 7, fu = 1, verts = true, pos_only = true, color = HDR, mrt = true, blend = true, depth = true, write = true, cmp = .GREATER_OR_EQUAL, ms = true}
+	d = {vs = S_WATER_V, fs = S_WATER_F, vu = 1, fsmp = 8, fu = 1, verts = true, pos_only = true, color = SCENE, mrt = true, blend = true, depth = true, write = true, cmp = .GREATER_OR_EQUAL, ms = true}
 	g.pipe[.Water] = make_pipe(d)
-	d = {vs = S_WIRE_V, fs = S_WIRE_F, vu = 1, fsmp = 7, fu = 1, wire = true, strip = true, color = HDR, mrt = true, blend = true, depth = true, cmp = .GREATER_OR_EQUAL, ms = true}
+	d = {vs = S_WIRE_V, fs = S_WIRE_F, vu = 1, fsmp = 8, fu = 1, wire = true, strip = true, color = SCENE, mrt = true, blend = true, depth = true, cmp = .GREATER_OR_EQUAL, ms = true}
 	g.pipe[.Wire] = make_pipe(d)
 	d.vs, d.fs, d.wire = S_RAIN_V, S_RAIN_F, false
 	g.pipe[.Rain] = make_pipe(d)
@@ -278,9 +283,12 @@ gpu_init :: proc(win: ^sdl.Window, msaa: int) {
 	g.pipe[.Shadow_Kit] = make_pipe(d)
 	g.pipe[.Shadow_Clear] = make_pipe({vs = S_FULL, fs = S_SHADOW_F, depth = true, write = true, cmp = .ALWAYS})
 	g.pipe[.Sky_Lut] = make_pipe({vs = S_FULL, fs = S_LUT, fu = 1, color = HDR})
-	g.pipe[.Ao] = make_pipe({vs = S_FULL, fs = S_AO, fsmp = 1, fu = 1, color = .R8G8_UNORM})
+	g.pipe[.Ao] = make_pipe({vs = S_FULL, fs = S_AO, fsmp = 1, fu = 1, color = .R8G8B8A8_UNORM})
 	g.pipe[.Down] = make_pipe({vs = S_FULL, fs = S_DOWN, fsmp = 1, fu = 1, color = HDR})
 	g.pipe[.Up_Add] = make_pipe({vs = S_FULL, fs = S_UP, fsmp = 1, fu = 1, color = HDR, add = true})
+	g.pipe[.Upscale] = make_pipe({vs = S_FULL, fs = S_UPSCALE, fsmp = 1, fu = 1, color = .R8G8B8A8_UNORM})
+	g.pipe[.Sharpen] = make_pipe({vs = S_FULL, fs = S_SHARPEN, fsmp = 1, fu = 1, color = g.out_fmt})
+	g.pipe[.Post_Small] = make_pipe({vs = S_FULL, fs = S_POST, fsmp = 5, fu = 2, color = .R8G8B8A8_UNORM})
 	g.pipe[.Post] = make_pipe({vs = S_FULL, fs = S_POST, fsmp = 5, fu = 2, color = g.out_fmt})
 
 	g.shadow_tex = tex_make(SHADOW_SIZE, SHADOW_SIZE, DEPTH, {.DEPTH_STENCIL_TARGET, .SAMPLER})
@@ -322,7 +330,7 @@ town_map_build :: proc() {
 		ci, cj := cell(l.pos.x, w.x0), cell(l.pos.z, w.z0)
 		for j in max(cj - R, 0) ..= min(cj + R, w.rh - 1) do for i in max(ci - R, 0) ..= min(ci + R, w.rw - 1) {
 			d := math.hypot(w.x0 + f32(i) * w.rcell - l.pos.x, w.z0 + f32(j) * w.rcell - l.pos.z)
-			glow[j * w.rw + i] += math.pow(1 + d * d / 22, -1.5) * smooth(16, 9, d)
+			glow[j * w.rw + i] += math.pow(1 + d * d / (l.r * l.r / 7.7), -1.5) * smooth(16, 9, d) * min(l.r / 9, 1)
 		}
 	}
 	for k in 0 ..< n { px[k * 4] = w.road[k * 2]; px[k * 4 + 1] = w.road[k * 2 + 1]; px[k * 4 + 2] = u8(min(glow[k], 1) * 255); px[k * 4 + 3] = u8(clamp(hid[k], 0, 1) * 255) }
@@ -437,17 +445,20 @@ water_make :: proc() { // polar grid, dense near the camera, out to the horizon
 	gpu.water_n = u32(len(ix))
 }
 
-targets_resize :: proc(w, h: u32) {
+// Output size, and the share of it that is drawn.
+targets_resize :: proc(ow, oh: u32, scale: f32 = 1) {
+	w, h := max(u32(f32(ow) * scale + .5), 8), max(u32(f32(oh) * scale + .5), 8)
 	g := &gpu
-	if g.w == w && g.h == h do return
-	for t in ([]^^sdl.GPUTexture{&g.ms_col, &g.ms_z, &g.ms_depth, &g.col, &g.z, &g.ao}) do if t^ != nil { sdl.ReleaseGPUTexture(g.dev, t^); t^ = nil }
+	if g.w == w && g.h == h && g.ow == ow && g.oh == oh do return
+	for t in ([]^^sdl.GPUTexture{&g.ms_col, &g.ms_z, &g.ms_depth, &g.col, &g.z, &g.ao, &g.ldr, &g.big}) do if t^ != nil { sdl.ReleaseGPUTexture(g.dev, t^); t^ = nil }
 	for &t in g.bloom do if t != nil { sdl.ReleaseGPUTexture(g.dev, t); t = nil }
-	g.w, g.h = w, h
+	g.w, g.h, g.ow, g.oh = w, h, ow, oh
+	if scale < 1 { g.ldr = tex_make(w, h, .R8G8B8A8_UNORM, {.COLOR_TARGET, .SAMPLER}); g.big = tex_make(ow, oh, .R8G8B8A8_UNORM, {.COLOR_TARGET, .SAMPLER}) }
 	if g.msaa != ._1 {
-		g.ms_col, g.ms_z = tex_make(w, h, HDR, {.COLOR_TARGET}, 1, g.msaa), tex_make(w, h, ZF, {.COLOR_TARGET}, 1, g.msaa)
+		g.ms_col, g.ms_z = tex_make(w, h, SCENE, {.COLOR_TARGET}, 1, g.msaa), tex_make(w, h, DIST, {.COLOR_TARGET}, 1, g.msaa)
 	}
 	g.ms_depth = tex_make(w, h, DEPTH, {.DEPTH_STENCIL_TARGET}, 1, g.msaa)
-	g.col, g.z = tex_make(w, h, HDR, {.COLOR_TARGET, .SAMPLER}), tex_make(w, h, ZF, {.COLOR_TARGET, .SAMPLER})
+	g.col, g.z = tex_make(w, h, SCENE, {.COLOR_TARGET, .SAMPLER}), tex_make(w, h, DIST, {.COLOR_TARGET, .SAMPLER})
 	g.ao = tex_make(max(w / 2, 1), max(h / 2, 1), .R8G8B8A8_UNORM, {.COLOR_TARGET, .SAMPLER})
 	for &t, i in g.bloom do t = tex_make(max(w >> uint(i + 1), 1), max(h >> uint(i + 1), 1), HDR, {.COLOR_TARGET, .SAMPLER})
 }
@@ -492,6 +503,7 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 	g := &gpu
 	cmd := cmdp^
 	prof_mark(cmdp, .Upload); cmd = cmdp^
+	conceal_begin(v.pos)
 	aspect := f32(g.w) / f32(g.h)
 	fw := linalg.normalize(v.dir)
 	r := linalg.normalize(linalg.cross(fw, v.up))
@@ -532,10 +544,10 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 		gpu.drawn_tris += q.count / 3 * n
 		gpu.tris[gpu.tk] += q.count / 3 * n
 	}
-	draw_kits :: proc(p: ^sdl.GPURenderPass, pl: []vec4, eye: vec3, far: f32) {
+	draw_kits :: proc(p: ^sdl.GPURenderPass, pl: []vec4, eye: vec3, far: f32, casting := true) {
 		b := sdl.GPUBufferBinding{buffer = gpu.kits}
 		sdl.BindGPUVertexBuffers(p, 0, &b, 1)
-		for &k in gpu.kit_cells do if box_dist(eye, k.lo, k.hi) < far && visible(pl, k.lo, k.hi) {
+		for &k in gpu.kit_cells do if box_dist(eye, k.lo, k.hi) < far && visible(pl, k.lo, k.hi) && (casting || !concealed(k.lo, k.hi)) {
 			sdl.DrawGPUPrimitives(p, 18, k.rng.count, 0, k.rng.first)
 			gpu.drawn_tris += k.rng.count * 6
 			gpu.tris[gpu.tk] += k.rng.count * 6
@@ -615,18 +627,18 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 	// ---- world
 	ct: [2]sdl.GPUColorTargetInfo
 	ct[0] = {texture = g.col, load_op = .DONT_CARE, store_op = .STORE, cycle = true}
-	ct[1] = {texture = g.z, clear_color = {60000, 0, 0, 0}, load_op = .CLEAR, store_op = .STORE, cycle = true}
+	ct[1] = {texture = g.z, clear_color = {}, load_op = .CLEAR, store_op = .STORE, cycle = true}
 	if g.msaa != ._1 {
 		ct[0] = {texture = g.ms_col, load_op = .DONT_CARE, store_op = .RESOLVE, resolve_texture = g.col, cycle = true, cycle_resolve_texture = true}
-		ct[1] = {texture = g.ms_z, clear_color = {60000, 0, 0, 0}, load_op = .CLEAR, store_op = .RESOLVE, resolve_texture = g.z, cycle = true, cycle_resolve_texture = true}
+		ct[1] = {texture = g.ms_z, clear_color = {}, load_op = .CLEAR, store_op = .RESOLVE, resolve_texture = g.z, cycle = true, cycle_resolve_texture = true}
 	}
 	dt := sdl.GPUDepthStencilTargetInfo{texture = g.ms_depth, clear_depth = 0, load_op = .CLEAR, store_op = .DONT_CARE, stencil_load_op = .DONT_CARE, stencil_store_op = .DONT_CARE, cycle = true}
 	p := sdl.BeginGPURenderPass(cmd, &ct[0], 2, &dt)
 	pl := planes_of(v, aspect)
 	bind_env :: proc(p: ^sdl.GPURenderPass) {
 		g := &gpu
-		b := [7]sdl.GPUTextureSamplerBinding{{g.shadow_tex, g.s_cmp}, {g.sky, g.s_sky}, {g.noise, g.s_rep}, {g.sign, g.s_aniso}, {g.land, g.s_lin}, {g.road, g.s_aniso}, {g.height, g.s_lin}}
-		sdl.BindGPUFragmentSamplers(p, 0, &b[0], 7)
+		b := [8]sdl.GPUTextureSamplerBinding{{g.shadow_tex, g.s_cmp}, {g.sky, g.s_sky}, {g.noise, g.s_rep}, {g.sign, g.s_aniso}, {g.land, g.s_lin}, {g.road, g.s_aniso}, {g.height, g.s_lin}, {g.horizon, g.s_lin}}
+		sdl.BindGPUFragmentSamplers(p, 0, &b[0], 8)
 	}
 	sdl.PushGPUVertexUniformData(cmd, 0, f, size_of(Frame_U))
 	sdl.PushGPUFragmentUniformData(cmd, 0, f, size_of(Frame_U))
@@ -635,7 +647,7 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 		sdl.PushGPUVertexUniformData(cmd, 1, &ob, size_of(Obj_U))
 		draw_range(p, glass ? d.m.glass : d.m.solid)
 	}
-	seen :: proc(d: ^Draw, pl: []vec4) -> bool { o := vec3{d.model[0, 3], d.model[1, 3], d.model[2, 3]}; return visible(pl, o - d.m.r, o + d.m.r) }
+	seen :: proc(d: ^Draw, pl: []vec4) -> bool { o := vec3{d.model[0, 3], d.model[1, 3], d.model[2, 3]}; return visible(pl, o - d.m.r, o + d.m.r) && (d.m.r > 5 || !concealed(o - d.m.r, o + d.m.r)) }
 	g.tk = 9
 	for pipe in ([]Pipe{.Blind, .Moving}) { // depth first: a train hides most of its own inside
 		sdl.BindGPUGraphicsPipeline(p, g.pipe[pipe])
@@ -655,7 +667,7 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 	sdl.PushGPUVertexUniformData(cmd, 1, &still, size_of(Obj_U))
 	g.tk = 7
 	order := make([dynamic][2]f32, 0, len(g.chunks), context.temp_allocator) // near to far for early z
-	for &k, i in g.chunks do if visible(pl[:], k.lo, k.hi) do append(&order, [2]f32{box_dist(v.pos, k.lo, k.hi), f32(i)})
+	for &k, i in g.chunks do if visible(pl[:], k.lo, k.hi) && !concealed(k.lo, k.hi) do append(&order, [2]f32{box_dist(v.pos, k.lo, k.hi), f32(i)})
 	sort_pairs(order[:])
 	if .Town not_in g.skip { // depth first here too: streets hide most of what is behind them
 		sdl.BindGPUGraphicsPipeline(p, g.pipe[.Blind])
@@ -673,7 +685,7 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 	}
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Kit])
 	bind_env(p)
-	if .Kits not_in g.skip do draw_kits(p, pl[:], v.pos, KIT_DIST)
+	if .Kits not_in g.skip do draw_kits(p, pl[:], v.pos, KIT_DIST, false)
 	g.tk = 8
 	ib := sdl.GPUBufferBinding{buffer = g.inst}
 	if .Trees not_in g.skip do for pipe in ([]Pipe{.Leaf_Z, .Inst}) {
@@ -682,7 +694,7 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 	{ b := sdl.GPUTextureSamplerBinding{g.leaf, g.s_lin}; sdl.BindGPUFragmentSamplers(p, 3, &b, 1) }
 	bind_geo(p)
 	sdl.BindGPUVertexBuffers(p, 1, &ib, 1)
-	for &k in g.trees do if visible(pl[:], k.lo, k.hi) {
+	for &k in g.trees do if visible(pl[:], k.lo, k.hi) && !concealed(k.lo, k.hi) {
 		dist := box_dist(v.pos, k.lo, k.hi)
 		lod := dist < 62 ? 0 : dist < 170 ? 1 : dist < 520 ? 3 : 4
 		for q, i in k.kind do draw_range(p, g.tree_mesh[i][lod].solid, q.count, q.first)
@@ -692,7 +704,7 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 	bind_env(p)
 	if .Strewn not_in g.skip do for &k in g.strew { // thinner with distance; what is left out has already shrunk
 		dist := box_dist(v.pos, k.lo, k.hi)
-		if dist > 70 || abs(v.pos.y - k.hi.y) > 60 || !visible(pl[:], k.lo, k.hi) do continue
+		if dist > 70 || abs(v.pos.y - k.hi.y) > 60 || !visible(pl[:], k.lo, k.hi) || concealed(k.lo, k.hi) do continue
 		for q, i in k.rng do if dist < STREWN_REACH[i] do draw_range(p, g.strewn[i].solid, u32(f32(q.count) * clamp(1.25 - dist / STREWN_REACH[i], .2, 1)), q.first)
 	}
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Sky])
@@ -749,17 +761,23 @@ render_world :: proc(cmdp: ^^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^s
 		pass(cmd, g.bloom[i], .Up_Add, g.bloom[i + 1], g.s_lin, &pu, 16, true)
 	}
 	prof_mark(cmdp, .Bloom); cmd = cmdp^
-	// ---- final grade
-	c := sdl.GPUColorTargetInfo{texture = out, load_op = .DONT_CARE, store_op = .STORE}
+	// ---- final grade, and the way up to full size
+	small := g.ldr != nil
+	c := sdl.GPUColorTargetInfo{texture = small ? g.ldr : out, load_op = .DONT_CARE, store_op = .STORE, cycle = small}
 	p = sdl.BeginGPURenderPass(cmd, &c, 1, nil)
-	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Post])
+	sdl.BindGPUGraphicsPipeline(p, g.pipe[small ? .Post_Small : .Post])
 	b := [5]sdl.GPUTextureSamplerBinding{{g.col, g.s_lin}, {g.z, g.s_near}, {g.ao, g.s_lin}, {g.bloom[0], g.s_lin}, {g.noise, g.s_rep}}
 	sdl.BindGPUFragmentSamplers(p, 0, &b[0], 5)
 	sdl.PushGPUFragmentUniformData(cmd, 0, f, size_of(Frame_U))
-	qu := [2]vec4{{v.rain_glass, 0, v.fade, v.sat}, {v.wiper, 0, 0, 0}}
+	qu := [2]vec4{{v.rain_glass, 0, v.fade, v.sat}, {v.wiper, small ? 0 : .012, small ? 0 : .22, 0}}
 	sdl.PushGPUFragmentUniformData(cmd, 1, &qu, size_of(qu))
 	sdl.DrawGPUPrimitives(p, 3, 1, 0, 0)
 	sdl.EndGPURenderPass(p)
+	if small {
+		su := vec4{.45, .012, f.cam.w, 0}
+		pass(cmd, g.big, .Upscale, g.ldr, g.s_near, &su, 16)
+		pass(cmd, out, .Sharpen, g.big, g.s_near, &su, 16, true)
+	}
 	prof_mark(cmdp, .Post)
 	clear(&g.draws)
 }

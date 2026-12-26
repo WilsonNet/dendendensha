@@ -232,7 +232,7 @@ void glazed(inout Surf s, vec3 gn, vec3 v, vec3 pX, vec3 pY, vec2 uv, vec2 size,
 void main() {
     float dist = length(vRel); vec3 wp = vRel + cam.xyz; vec3 v = -vRel / dist;
     vec3 gn = normalize(vN); if (dot(gn, v) < 0.0 && vMat.x != 1u && vMat.x != 13u) gn = -gn;
-    Surf s; s.alb = vCol.rgb * vCol.rgb; s.n = gn; s.emi = vec3(0); s.rough = .7; s.metal = 0.0; s.ao = vCol.a; s.trans = 0.0; s.inside = 0.0;
+    Surf s; s.alb = vCol.rgb * vCol.rgb; s.n = gn; s.emi = vec3(0); s.rough = .7; s.metal = 0.0; s.ao = vCol.a; s.trans = 0.0; s.inside = 0.0; s.coat = 0.0;
     float P = float(vMat.y) / 255.0, night = suncol.w, wet = wx.y, outdoors = 1.0, alpha = 1.0;
     vec4 nz = texture(tNoise, wp.xz * .11), nl = texture(tNoise, wp.xz * .013);
     float detail = smoothstep(70.0, 8.0, dist);
@@ -245,10 +245,12 @@ void main() {
         float slope = 1.0 - gn.y, n1 = nz.r, n2 = texture(tNoise, wp.xz * .9).g, mid = texture(tNoise, wp.xz * .5).r, big = texture(tNoise, wp.xz * .0041).r;
         float fineK = smoothstep(55.0, 6.0, dist); float sw = smoothstep(.3, .6, L.g + (n1 - .5) * .3), green = cover(L, n1, mid, nl.g, slope) * (1.0 - sw);
         // yards: gravel, trodden earth, old concrete or patched asphalt, one kind to a neighbourhood
-        float sh; vec3 rock = stones(wp.xz * .62, sh); vec3 earth = mix(vec3(.105, .078, .054), vec3(.215, .175, .130), mid) * (.70 + n2 * .6);
+        float sh; vec3 rock = stones(wp.xz * 1.45, sh); vec3 earth = mix(vec3(.105, .078, .054), vec3(.215, .175, .130), mid) * (.70 + n2 * .6);
         vec3 conc = vec3(.265, .258, .240) * (.66 + n2 * .30 + mid * .38) * (.8 + nl.r * .4); vec2 slab = abs(fract(wp.xz / vec2(2.7, 3.6)) - .5); conc *= 1.0 - .55 * smoothstep(.492, .498, max(slab.x, slab.y)) * detail; conc *= 1.0 - .5 * smoothstep(.62, .78, nl.r);
         vec3 patchy = vec3(.092, .092, .094) * (.55 + n2 * .9) * (.75 + mid * .5); float crack = abs(texture(tNoise, wp.xz * .19).r - .5); float cr = (1.0 - smoothstep(.002, .010, crack)) * detail; patchy *= 1.0 - .5 * cr; conc *= 1.0 - .4 * cr;
-        float pick = big + (mid - .5) * .05; if (pick < .42) pick = mix(pick, .45, step(.035, slope)); vec3 ur = pick < .42 ? mix(rock, earth, smoothstep(.45, .62, n1)) : pick < .52 ? earth : pick < .62 ? patchy : conc; float loose = pick < .42 ? 1.0 : 0.0;
+        float pick = big + (mid - .5) * .05; if (pick < .42) pick = mix(pick, .45, step(.035, slope)); float pa = fwidth(pick) + .0015; vec3 ur = mix(mix(rock, earth, smoothstep(.45, .62, n1)), earth, smoothstep(.42 - pa, .42 + pa, pick)); ur = mix(ur, patchy, smoothstep(.52 - pa, .52 + pa, pick)); ur = mix(ur, conc, smoothstep(.62 - pa, .62 + pa, pick));
+        ur = mix(ur, earth * .75, .6 * detail * smoothstep(.007, .0, min(abs(pick - .52), abs(pick - .62))));   // soil gathers where one meets the other
+        float loose = 1.0 - smoothstep(.42 - pa, .42 + pa, pick);
         // under the blades: matted leaves and soil, clumped at three sizes
         float clump = texture(tNoise, wp.xz * .23).g; vec3 gr = turfColour(sat(n2 * .55 + clump * .55 - .12), (nl.r - .5) * 1.3 + (n1 - .5) * .5); gr *= .62 + .75 * mid; gr = mix(gr, earth * .8, smoothstep(.62, .78, texture(tNoise, wp.xz * .31 + .4).r) * .7);
         vec3 fo = mix(vec3(.040, .036, .020), vec3(.085, .075, .036), n2) * (.5 + mid); fo = mix(fo, turfColour(n2, .1), smoothstep(.45, .6, n1));
@@ -273,11 +275,17 @@ void main() {
             float major = step(rd.y, .9) * step(cl - e, 4.6);   // only the major road's own edge
             float w = line(e + .22, .075, aa) * major, d = line(cl, .075, aa) * step(.35, fract((wp.x + wp.z) * .1));
             as = mix(as, vec3(.62), (w + d * major) * smoothstep(.2, .55, n2 + .32) * .85);
-            a = mix(a, as, road); s.rough = mix(s.rough, .82, road); s.n = normalize(mix(s.n, bump(gn, wp, 1.3, .30 * fineK), road));
+            float track = smoothstep(.55, .10, min(abs(cl - .9), abs(cl - 2.4))), seal = smoothstep(.0035, .0015, abs(texture(tNoise, wp.xz * .043 + .7).r - .5)) * detail; as *= 1.0 - .55 * seal;   // tar in the long cracks
+            float asr = .84 - .14 * track - .35 * seal;
+            vec2 mg = floor(wp.xz / 19.0), mc = (mg + .2 + .6 * h32(mg + 3.0).xy) * 19.0; vec2 mv = wp.xz - mc; float ml = length(mv);
+            if (ml < .40 && texture(tRoad, (mc - map.xy) / map.zw).x * 255.0 - 128.0 < -12.0) {                  // cast-iron cover in its concrete collar
+                float ma = fwidth(ml) + .002, in_ = 1.0 - smoothstep(.30 - ma, .30 + ma, ml), at = atan(mv.y, mv.x); vec2 cw = abs(fract(mv / .052) - .5); float stud = smoothstep(.20, .30, max(cw.x, cw.y)) * step(ml, .235) + step(.26, ml) * step(ml, .285) + step(.235, ml) * step(ml, .26) * step(.0, sin(at * 24.0));
+                as = mix(mix(as, vec3(.20, .19, .175) * (.7 + .5 * n2), 1.0 - smoothstep(.385 - ma, .385 + ma, ml)), vec3(.075, .070, .066) * (.55 + .75 * stud), in_); as *= 1.0 - .7 * line(ml - .30, .006, ma); asr = mix(asr, .48, in_ * stud); }
+            a = mix(a, as, road); s.rough = mix(s.rough, asr, road); s.n = normalize(mix(s.n, bump(gn, wp, 1.3, .30 * fineK), road));
         } else { float kerb = line(e - .19, .19, aa) * sat(L.b * 1.8) * (1.0 - sw); vec3 gut = vec3(.225, .22, .205) * (.65 + n2 * .6) * (.7 + mid * .5); gut *= 1.0 - .6 * line(e - .36, .012, aa) - .45 * line(e - .03, .02, aa); gut *= 1.0 - .5 * groove((wp.x + wp.z) / .85, .010, fwidth(wp.x + wp.z) / .85) * detail; a = mix(a, gut, sat(kerb)); }
         s.alb = a;
-        float pud = smoothstep(.52, .6, nl.r + nz.r * .15) * road * smoothstep(.4, 1.0, wet) * step(.97, gn.y);
-        if (pud > 0.0) { s.rough = mix(s.rough, .04, pud); s.alb *= 1.0 - .6 * pud;
+        float pud = smoothstep(.50, .57, nl.r + nz.r * .13) * road * smoothstep(.4, 1.0, wet) * step(.97, gn.y);
+        if (pud > 0.0) { s.rough = mix(s.rough, .04, pud); s.alb *= 1.0 - .35 * pud;
             vec2 q = wp.xz * 3.0; float t = cam.w * 2.0 + h12(floor(q)) * 6.0; float rr = length(fract(q) - .5) - fract(t) * .5;
             s.n = normalize(mix(s.n, vec3(0, 1, 0), pud) + vec3(1, 0, 1) * sin(rr * 40.0) * .12 * exp(-abs(rr) * 18.0) * wx.x * pud); }
     } else if (TOWN && (m == 2u || m == 3u || m == 19u)) {          // building walls
@@ -316,14 +324,20 @@ void main() {
     } else if (TRAIN && (m == 12u)) {                                // glazing (alpha blended pass)
         s.alb = vec3(.02, .028, .03); s.rough = .04; alpha = mix(.18, .92, pow(1.0 - abs(dot(gn, v)), 3.0)); s.n = normalize(gn + (nz.rgb - .5) * .006);
         if (vMat.y > 0u) alpha *= .30;
+        if (vMat.z == 3u) {                               // the shade a car stands in
+            vec2 e = vCol.rg * 255.0 / vec2(80.0, 40.0) - .30, q = abs(vUV) - (e - .34); float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0); oCol = vec4(0, 0, 0, .80 * smoothstep(.42, -.22, d) * smoothstep(120.0, 60.0, dist)); oDepth = 1.0 / dist; return;
+        }
+        if (vMat.z == 4u) {                               // pools of its headlamps on the road
+            float w = .16 + vUV.y * .75, b = exp(-pow((abs(vUV.x) - .12 - vUV.y * .10) / w * 2.2, 2.0)) * smoothstep(0.0, .10, vUV.y) * pow(1.0 - vUV.y, 1.6); oCol = vec4(vec3(1., .90, .72) * .16, b * .75 * vPar.x * smoothstep(200.0, 90.0, dist)); oDepth = 1.0 / dist; return;
+        }
         if (vMat.z == 2u) {                               // instrument glass: only what it mirrors, plus a little dust
             vec3 r = reflect(-v, gn); float F = .04 + .96 * pow(1.0 - sat(dot(gn, v)), 5.0); vec3 cp = carPos(vRel);
             float w = cabp.x > .5 ? cabWindows(cp, carDir(r), .30) : .4; float dust = fbm(vObj, 5.0) * .035;
             vec3 sky = skyLod(normalize(vec3(r.x, abs(r.y) + .01, r.z)), 1.5) * w;
-            float a = max(F * 1.3, .004) + dust; oCol = vec4((sky * F * 1.3 + skyLod(vec3(0, 1, 0), 5.0) * .5 * dust * vCol.a) / a, a); oDepth = dist; return;
+            float a = max(F * 1.3, .004) + dust; oCol = vec4((sky * F * 1.3 + skyLod(vec3(0, 1, 0), 5.0) * .5 * dust * vCol.a) / a, a); oDepth = 1.0 / dist; return;
         }
     } else if (m == 14u) { vec2 q = fract(vUV / .3) - .5; float d = smoothstep(.13, .09, length(fract(vUV * 13.33) - .5) * .35 + .0) ; s.alb = vec3(.62, .42, .03) * (.75 + nz.r * .35); s.alb *= 1.0 - .25 * max(line(q.x, .49, .01) < .5 ? 1.0 : 0.0, 0.0); s.alb *= .85 + .3 * d * detail; s.rough = .75;
-    } else if (!LEAF && m == 15u) { vec4 t = SIGN(vUV); s.alb = t.rgb * t.rgb; s.rough = .4; s.emi = s.alb * P * (vMat.z == 1u ? 1.2 : vMat.z >= 2u ? cabp.y * (vMat.z == 2u ? .22 : .45) : night * .85); if (t.a < .4) discard;
+    } else if (!LEAF && m == 15u) { vec4 t = SIGN(TRAIN && vMat.z == 4u ? vUV + vec2((floor(length(vPar.zw) + .5) - 1.0) * 132.0 / 4096.0, 0) : vUV); s.alb = t.rgb * t.rgb; s.rough = .4; s.emi = s.alb * P * (vMat.z == 1u ? 1.2 : vMat.z == 4u ? night * .10 : vMat.z >= 2u ? cabp.y * (vMat.z == 2u ? .22 : .45) : night * .85); if (t.a < .4) discard;
         if (dot(normalize(vN), v) < 0.0) { s.alb = vec3(.32, .33, .33); s.emi = vec3(0); }   // bare metal behind
         if (vMat.z == 2u) { s.metal = .55; s.rough = .36 + .25 * fbm(vObj, 6.0); s.alb *= .8 + .35 * fine(vObj, 9.0); }   // engraved plate
         if (vMat.z == 3u) s.rough = .55;
@@ -377,7 +391,40 @@ void main() {
             float h = UN(vObj); s.n = relief(gn, pX, pY, (UN(vObj + oX) - h) * k, (UN(vObj + oY) - h) * k);
         }
     } else if (m == 20u) { s.metal = .85; s.rough = .35 + P * .5; s.alb *= .8 + nz.g * .3;
-    } else if (m == 21u) { s.rough = .16; if (vObj.y < .32) { s.rough = .8; }
+    } else if (TRAIN && m == 21u) {                                  // lacquered paint, with metal flakes in it for most colours
+        float flake = vMat.z == 1u ? P : fract(vPar.y); s.metal = flake * .75; s.rough = mix(.55, .38, flake); s.coat = 1.0;
+        float near = smoothstep(.0035, .0008, px) * flake; if (near > 0.0) { vec3 q = floor(vObj / .0011); s.n = normalize(gn + (h32(q.xy + q.z * 17.0) - .5) * .30 * near); }
+        float dirt = (vMat.w == 1u ? smoothstep(.75, .22, vObj.y) : .3) * (.25 + .9 * nz.g) * .45 + (nl.r - .4) * .10; dirt = sat(dirt * .8); s.alb = mix(s.alb, vec3(.21, .19, .16), dirt * .55); s.coat *= 1.0 - .75 * dirt; s.metal *= 1.0 - dirt; s.rough = mix(s.rough, .8, dirt);
+        if (gn.y < -.6 && vMat.w == 1u) { s.alb = vec3(.02); s.coat = 0.0; s.metal = 0.0; s.rough = .9; }
+    } else if (TRAIN && m == 40u) {                                  // car windows: a ray goes on into the cabin that is not there
+        float hw = P * 1.5, belt = vCol.r * 3.0 + .55, zf = vCol.g * 12.0 - 6.0, zr = vCol.b * 12.0 - 6.0; vec2 f = normalize(vPar.zw); bool tinted = vMat.z == 1u;
+        vec3 d = -v, r = vec3(d.x * f.y - d.z * f.x, d.y, d.x * f.x + d.z * f.y), o = vObj; vec3 amb = skyLod(vec3(0, 1, 0), 5.0), c = vec3(0); float best = 1e3; bool open = false;
+        vec3 irr = suncol.rgb * max(sun.y, 0.0) * .5 + amb; hw -= .06; surroundings(wp, 1.5);
+        { float t = ((r.x > 0.0 ? hw : -hw) - o.x) / (abs(r.x) < 1e-4 ? 1e-4 : r.x); t = t < .05 ? 1e3 : t; vec3 q = o + r * t; best = t; open = q.y > belt; c = vec3(.030) * irr; }
+        { float t = (belt - .62 - o.y) / min(r.y, -1e-4); if (t > 0.0 && t < best) { best = t; open = false; c = vec3(.018) * irr; } }
+        for (int i = 0; i < 2; i++) {                                 // seats: squab and headrest
+            float z = i == 0 ? zf : zr, t = (z - o.z) / (abs(r.z) < 1e-4 ? 1e-4 : r.z); if (t > .02 && t < best) { vec3 q = o + r * t; float x = abs(q.x) - hw * .50;
+                float sq = length(max(abs(vec2(x, q.y - belt + .26)) - vec2(hw * .30, .34), 0.0)) - .06, hd = length(max(abs(vec2(x, q.y - belt - .20)) - vec2(.07, .035), 0.0)) - .055;
+                if (min(sq, hd) < 0.0) { best = t; open = false; float e = smoothstep(.0, -.05, min(sq, hd)); c = vec3(.050, .050, .054) * irr * (.35 + .65 * e) * (.55 + .45 * smoothstep(belt - .6, belt + .3, q.y)); } } }
+        if (vPar.x >= 0.0) { float z = zf + .22, t = (z - o.z) / (abs(r.z) < 1e-4 ? 1e-4 : r.z); if (t > .02 && t < best) { vec3 q = o + r * t; vec2 e = vec2(q.x + hw * .50, q.y - belt);   // the driver, on the right
+                if (length((e - vec2(0, .17)) / vec2(.085, .12)) < 1.0) { open = false; best = t; c = (e.y > .20 ? vec3(.022, .018, .016) : vec3(.33, .21, .15)) * irr * .6; }
+                else if (length(max(abs(e + vec2(0, .24)) - vec2(.12, .17), 0.0)) < .10) { open = false; best = t; c = mix(vec3(.05, .09, .16), vec3(.35, .34, .32), h11(length(vPar.zw) * 3.7)) * irr * .5; } } }
+        if (open) { vec3 w = d; c = localEnv(w, .10, irr * .8, wp) * (tinted ? .35 : .72); }
+        s.emi = c * (tinted ? .22 : .78); s.alb = vec3(.004); s.rough = .035; if (vPar.x > .5) s.emi += vec3(.02, .018, .012) * night;
+    } else if (TRAIN && m == 41u) {                                  // lamps and grilles, uv across the outline
+        vec2 q = vUV; float on = vPar.x > .5 ? 1.0 : 0.0, brake = step(1.0, vPar.y); vec2 sz = 1.0 / max(fwidth(vUV) / px, vec2(1e-3));
+        if (vMat.z == 0u) {                                          // clear lens over a chromed bowl with a projector in it
+            float n = max(floor(sz.x / max(sz.y, .02) + .5), 1.0); vec2 e = vec2((fract(q.x * n) - .5) * sz.x / n, (q.y - .5) * sz.y); float R = min(sz.x / n, sz.y) * .40, l = length(e);
+            vec3 t = normalize(cross(vec3(0, 1, 0), gn)); s.n = normalize(gn + (t * e.x + vec3(0, 1, 0) * e.y) / max(R, .01) * (l < R ? 1.1 : -.5)); s.metal = .95; s.alb = vec3(.62, .64, .66) * (.45 + .55 * smoothstep(R * 1.15, R * .75, l)); s.rough = .12;
+            if (l < R * .55) { s.alb = vec3(.03, .035, .045); s.metal = 0.0; s.n = normalize(gn + (t * e.x + vec3(0, 1, 0) * e.y) / R * 1.2); s.rough = .05; }
+            s.coat = 1.0; s.emi = vec3(1., .93, .80) * on * mix(1.2, 30.0, smoothstep(R * .75, R * .3, l)) * (.35 + .65 * max(night, .3));
+        } else if (vMat.z == 1u) { vec2 g = abs(fract(q * sz / .022) - .5); float k = smoothstep(.02, .004, px); s.n = normalize(gn + vec3(g.x - .25, g.y - .25, 0) * .5 * k); s.rough = .25; s.coat = 1.0; s.alb *= .55 + .45 * smoothstep(.5, .3, max(g.x, g.y)); s.emi = vec3(1., .03, .015) * (on * .55 + brake * 3.2) * (.6 + .8 * smoothstep(.5, .1, max(g.x, g.y)));
+        } else if (vMat.z == 2u) { s.rough = .25; s.coat = 1.0;
+        } else if (vMat.z == 3u) { float y = fract(q.y * sz.y / .042), k = smoothstep(.02, .004, px); s.alb = mix(vec3(.010), vec3(.045), smoothstep(.45, .6, y) * k + (1.0 - k) * .35); s.n = normalize(gn + vec3(0, (y - .75) * 2.0 * k * step(.5, y), 0)); s.rough = .35;
+        } else if (vMat.z == 4u) { s.alb = vec3(.004); s.rough = .06; }
+        else { s.emi = s.alb * on * 1.5; s.rough = .35; }
+    } else if (TRAIN && m == 42u) {                                  // tyre: tread blocks, lettering and dust on the wall
+        float l = length(vUV.x) ; s.rough = .86; s.alb = vec3(.026) * (.75 + .5 * nz.g); float k = smoothstep(.006, .0015, px); if (abs(gn.x) < .5) { float b = max(smoothstep(.42, .48, abs(fract(vUV.y / .034) - .5)), smoothstep(.40, .48, abs(fract(vUV.x / .030 + floor(vUV.y / .034) * .5) - .5))); s.alb *= 1.0 - .7 * b * k; s.ao *= 1.0 - .5 * b * k; } else s.alb = mix(s.alb, vec3(.09, .08, .07), .25 * nz.r);
     } else if (TRAIN && (m == 22u)) {                                // painted lining of saloon and cab
         s.inside = 1.0; s.rough = .42 + .2 * nz.g; outdoors = 0.0; s.alb *= .93 + .10 * fbm(vObj, .8);
         if (!car) { s.rough = .6; s.emi = s.alb * vec3(1., .93, .8) * lampOn * (.30 + .35 * sat(gn.y * .5 + .5)); }
@@ -412,15 +459,16 @@ void main() {
     }
     if ((TRAIN || CROWD) && inCab(carPos(vRel))) { outdoors = 0.0; if (m != 12u && m != 16u && m != 15u) s.emi += s.alb * vec3(1., .74, .45) * cabp.y * .012 * s.ao; }
     if (outdoors > .5 && m != 12u && m != 16u) {          // rain darkens and smooths upward faces
-        float up = sat(gn.y * 1.2 + .15); s.alb *= 1.0 - wet * .35 * up; s.rough = mix(s.rough, s.rough * .35 + .03, wet * up * .85);
+        float up = sat(gn.y * 1.2 + .15), por = sat((s.rough - .4) / .4) * (1.0 - s.metal); s.alb *= mix(1.0, .42, wet * up * por);   // pores fill and darken; a film of water levels the grain
+        s.rough = mix(s.rough, (.10 + .22 * nz.g) + .25 * (1.0 - up), wet * up * .92); s.n = normalize(mix(s.n, gn, wet * up * .7));
     }
     if ((m >= 25u && m <= 29u) || m == 17u || m == 22u || (vMat.w == 1u && m == 0u)) s.ao *= 1.0 - headd.w * .95;   // rolling stock in the tunnel; headd.w is per view
     if (!car && m == 0u) s.alb *= .80;                    // sun-bleached paint is never pure white
-    if (!car && outdoors > .5 && dist < 1500.0) {         // the town around: less sky between houses, pools of lamplight in the streets
+    if (outdoors > .5 && dist < 1500.0) {                 // the town around: less sky between houses, pools of lamplight in the streets
         vec2 uv = (wp.xz - map.xy) / map.zw; vec4 town = texture(tRoad, uv); float up = wp.y - texture(tHeight, uv).r;
-        s.ao *= 1.0 - .58 * smoothstep(.02, .55, town.a) * exp(-max(up, 0.0) * .38);
-        s.emi += s.alb * vec3(1., .80, .54) * town.b * night * .62 * exp(-max(up - 4.0, 0.0) * .9) * (.45 + .55 * sat(gn.y + .3));
+        surroundings(wp, up);
+        if (!car) s.emi += s.alb * vec3(1., .80, .54) * town.b * night * .62 * exp(-max(up - 4.0, 0.0) * .9) * (.45 + .55 * sat(gn.y + .3));
     }
     vec3 c = shade(s, vRel, dist, gn);
-    oCol = vec4(fog(c, vRel, dist), alpha); oDepth = dist;
+    oCol = vec4(fog(c, vRel, dist), alpha); oDepth = 1.0 / dist;
 }

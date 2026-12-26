@@ -276,7 +276,7 @@ bake_one :: proc(k: Bake) {
 	last_ao: f32
 	for i in k.v0 ..< k.v1 {
 		v := &b.v[i]
-		nn := vec3{f32(v.nrm.x), f32(v.nrm.y), f32(v.nrm.z)} / 127
+		nn := unoct(v.nrm)
 		best: f32
 		if i > k.v0 && last.pos == v.pos && last.nrm == v.nrm do best = last_ao
 		else do for side in ([]f32{1, -1}) { // the visible face is the open one

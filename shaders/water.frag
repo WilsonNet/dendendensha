@@ -32,5 +32,5 @@ void main() {
     c = mix(c, vec3(.80, .84, .86) * irr * .95, foam * .9);
     if (headp.w > 0.0) c += F * .02;
     int k = int(misc.z); for (int i = 0; i < k; i++) { vec3 d = normalize(lights[i * 2].xyz - vRel); c += lights[i * 2 + 1].rgb * pow(sat(dot(r, d)), 90.0) * .25; }
-    oCol = vec4(fog(c, vRel, dist), smoothstep(-.35, .10, depth)); oDepth = dist;
+    oCol = vec4(fog(c, vRel, dist), smoothstep(-.35, .10, depth)); oDepth = 1.0 / dist;
 }

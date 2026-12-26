@@ -27,3 +27,5 @@ vec2 skyUV(vec3 d) {
     float el = asin(clamp(d.y, -1.0, 1.0));
     return vec2(atan(d.z, d.x) / (2.0 * PI), 0.5 - 0.5 * sign(el) * sqrt(abs(el) / (PI * .5)));
 }
+// Unit vector folded on to a square (forge.oct).
+vec3 unoct(vec2 e) { vec3 n = vec3(e, 1.0 - abs(e.x) - abs(e.y)); float t = max(-n.z, 0.0); n.xy += vec2(n.x < 0.0 ? t : -t, n.y < 0.0 ? t : -t); return normalize(n); }

@@ -46,6 +46,20 @@ plant :: proc(p: vec3, scale: f32, kind: int, r: ^Rng) {
 	append(&t[kind], Instance{{p.x, p.y, p.z, scale}, {rnd(r) * math.TAU, rr(r, 0.85, 1.25), rnd(r), rnd(r) * 6}})
 }
 
+// Takes away what was planted where a car now stands.
+parking_clear :: proc() {
+	for &c in parked {
+		k := [2]i32{i32(math.floor(c.pos.x / TREE_CELL)), i32(math.floor(c.pos.z / TREE_CELL))}
+		for j in k.y - 1 ..= k.y + 1 do for i in k.x - 1 ..= k.x + 1 {
+			t := tree_inst[{i, j}] or_continue
+			for &l in t do for n := len(l) - 1; n >= 0; n -= 1 {
+				d := l[n].pos.xyz - c.pos
+				if abs(d.x * c.fwd.x + d.z * c.fwd.z) < 2.9 && abs(d.x * c.fwd.z - d.z * c.fwd.x) < 1.8 do unordered_remove(&l, n)
+			}
+		}
+	}
+}
+
 road_sample :: proc(x, z: f32) -> (edge, centre: f32) {
 	w := &world
 	i, j := int((x - w.x0) / w.rcell), int((z - w.z0) / w.rcell)

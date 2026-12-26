@@ -16,11 +16,12 @@ Mat :: enum u8 {
 	Panel, Brushed, Cloth, Planks, Under,
 	Skin, Garment, Hair,
 	Wall, Window, Block, Turf, Stone, Rolled, Fan,
+	Car_Glass, Car_Lamp, Tyre,
 }
 
 Vertex :: struct {
 	pos: vec3,
-	nrm: [4]i8,
+	nrm: [2]i16, // octahedral, fine enough for the reflections in polished paint
 	col: [4]u8, // square-root encoded rgb, ambient occlusion
 	uv:  vec2,
 	mat: [4]u8, // material, parameter, sub-kind, 1 = tinted per object
@@ -47,6 +48,14 @@ builder_free :: proc(b: ^Builder) {
 	delete(b.v); delete(b.i); delete(b.g)
 }
 
+// Adds what another builder holds.
+append_builder :: proc(b, o: ^Builder) {
+	base := u32(len(b.v))
+	append(&b.v, ..o.v[:])
+	for i in o.i do append(&b.i, i + base)
+	for i in o.g do append(&b.g, i + base)
+}
+
 pen_dim: f32 = 1 // ambient light reaching what is being modelled (low inside the tunnel)
 // Sets the pen. Colours are display-referred 0..1.
 pen :: proc(b: ^Builder, m: Mat, c: vec3, param: f32 = 0.6, sub: u8 = 0, tinted := false, ao: f32 = 1) {
@@ -54,11 +63,25 @@ pen :: proc(b: ^Builder, m: Mat, c: vec3, param: f32 = 0.6, sub: u8 = 0, tinted 
 	b.col = {u8(clamp(c.x, 0, 1) * 255), u8(clamp(c.y, 0, 1) * 255), u8(clamp(c.z, 0, 1) * 255), u8(clamp(ao * pen_dim, 0, 1) * 255)}
 }
 
+// Unit vectors folded on to a square, and back.
+oct :: proc(n: vec3) -> [2]i16 {
+	s := abs(n.x) + abs(n.y) + abs(n.z)
+	if s == 0 do return 0
+	q := n.xy / s
+	if n.z < 0 do q = {(1 - abs(q.y)) * (q.x < 0 ? -1 : 1), (1 - abs(q.x)) * (q.y < 0 ? -1 : 1)}
+	return {i16(math.round(q.x * 32767)), i16(math.round(q.y * 32767))}
+}
+unoct :: proc(e: [2]i16) -> vec3 {
+	q := vec2{f32(e.x), f32(e.y)} / 32767
+	n := vec3{q.x, q.y, 1 - abs(q.x) - abs(q.y)}
+	t := max(-n.z, 0)
+	n.x += n.x < 0 ? t : -t; n.y += n.y < 0 ? t : -t
+	return linalg.normalize(n)
+}
 vert :: proc(b: ^Builder, p, n: vec3, uv: vec2 = 0) -> u32 {
 	q := b.xf * vec4{p.x, p.y, p.z, 1}
 	m := b.xf * vec4{n.x, n.y, n.z, 0}
-	k := linalg.normalize0(m.xyz) * 127
-	append(&b.v, Vertex{q.xyz, {i8(k.x), i8(k.y), i8(k.z), 0}, b.col, uv, b.mat})
+	append(&b.v, Vertex{q.xyz, oct(m.xyz), b.col, uv, b.mat})
 	return u32(len(b.v) - 1)
 }
 tri :: proc(b: ^Builder, a, c, d: u32) {

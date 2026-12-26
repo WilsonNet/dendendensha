@@ -36,5 +36,5 @@ void main() {
         }
         float ci = smoothstep(.45, .9, texture(tNoise, p * vec2(.00009, .0004) + .3).r) * .28 * clear * smoothstep(.05, .4, d.y); c = mix(c, suncol.rgb * .55 + skyLod(vec3(0, 1, 0), 4.0), ci);
     }
-    oCol = vec4(c, 1); oDepth = 60000.0;
+    oCol = vec4(c, 1); oDepth = 0.0;
 }

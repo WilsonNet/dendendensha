@@ -401,12 +401,11 @@ train_bodies :: proc(t: ^Train, out: ^[4]Body, bogies: ^[6]mat4) -> (nb, ng: int
 }
 
 // ---- road traffic
-Car :: struct { road: int, s, v, dir: f32, kind: int, tint, pos, fwd: vec3, alive: bool, pull: f32 }
+Car :: struct { road: int, s, v, dir: f32, kind: Vehicle, tint, pos, fwd: vec3, alive: bool, pull, flake, roll, steer: f32, brake: bool }
 cars: [70]Car
 road_len: []f32
 road_ends: map[[2]i32][dynamic]int
 @(private = "file") tr_rng := Rng{31337}
-TINTS := [?]vec3{{.95, .95, .95}, {.93, .93, .94}, {.14, .15, .16}, {.62, .64, .66}, {.80, .81, .82}, {.55, .10, .10}, {.14, .24, .42}, {.70, .78, .76}, {.86, .80, .68}}
 @(private = "file") ekey :: proc(p: vec2) -> [2]i32 { return {i32(math.round(p.x * 2)), i32(math.round(p.y * 2))} }
 
 traffic_init :: proc() {
@@ -441,8 +440,9 @@ traffic_step :: proc(dt: f32, eye: vec3, density: f32) {
 			p, _ := road_at(i, s)
 			d := linalg.length(p - eye.xz)
 			if d > 480 || (d < 130 && clock > 0 && c.pos != 0) do continue
-			c = Car{road = i, s = s, dir = r.oneway || rnd(g) < .5 ? 1 : -1, v = 6, kind = rnd(g) < .04 ? 3 : int(rnd(g) * 2.6), tint = TINTS[int(rnd(g) * f32(len(TINTS)))], alive = true, pos = {p.x, 0, p.y}}
-			if c.kind == 3 do c.tint = {.92, .86, .66}
+			c = Car{road = i, s = s, dir = r.oneway || rnd(g) < .5 ? 1 : -1, v = 6, alive = true, pos = {p.x, 0, p.y}}
+			c.kind, c.tint, c.flake = vehicle_pick(g, true)
+			if c.kind == .Bus && r.class > 0 do c.kind, c.tint = .Yaris, {.905, .90, .885} // buses keep to the main road
 		}
 		r := &world.roads[c.road]
 		p, d := road_at(c.road, c.s)
@@ -468,7 +468,9 @@ traffic_step :: proc(dt: f32, eye: vec3, density: f32) {
 			if a > 0 && a < 14 && abs(e.x * d.y - e.y * d.x) < 1.3 && linalg.dot(o.fwd.xz, d) > .2 do want = min(want, max(o.v * .9 - (7 - a) * .8, 0))
 		}
 		c.v += clamp(want - c.v, -5.5 * dt, 1.9 * dt)
+		c.brake = want < c.v - .4 || c.v < .15
 		c.v = max(c.v, 0)
+		c.roll = math.mod(c.roll + c.v * dt / models_wheel(c.kind), math.TAU)
 		c.pull = damp(c.pull, pull, 1.6, dt)
 		c.s += c.v * c.dir * dt
 		if c.s < 0 || c.s > road_len[c.road] {
@@ -495,6 +497,7 @@ traffic_step :: proc(dt: f32, eye: vec3, density: f32) {
 		q := vec3{p.x, 0, p.y} - right_of(f) * off
 		q.y = ground(q.x, q.z)
 		if len(world.cross) > 0 do if td, tr, ok := near_track(q.x, q.z); ok && td < 2.2 do q.y = max(q.y, path_ref(tr.path).p[tr.i].y - .02)
+		c.steer = damp(c.steer, clamp((f.x * c.fwd.z - f.z * c.fwd.x) * 1.4, -.5, .5), 4, dt)
 		c.fwd = linalg.normalize(damp3(c.fwd == 0 ? f : c.fwd, f, 5, dt))
 		c.pos = c.pos.y == 0 || linalg.length(c.pos.xz - q.xz) > 9 ? q : {damp(c.pos.x, q.x, 9, dt), damp(c.pos.y, q.y, 9, dt), damp(c.pos.z, q.z, 9, dt)}
 	}

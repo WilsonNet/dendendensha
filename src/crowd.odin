@@ -639,6 +639,7 @@ lineup_step :: proc(dt: f32) {
 
 crowd_step :: proc(dt_: f32) {
 	if !crowd_on do return
+	if opts.lineup % 10 == 9 do return
 	if opts.lineup > 0 { lineup_step(dt_); return }
 	eye := view.pos
 	if len(spot_used) != len(wait_spots) do crowd_reset()

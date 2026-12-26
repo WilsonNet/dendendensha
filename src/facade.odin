@@ -10,7 +10,7 @@ import "../forge"
 FACADE_DIST :: f32(90) // from the line
 STOREY :: f32(3)
 
-Parked :: struct { pos, fwd, tint: vec3, kind: int }
+Parked :: struct { pos, fwd, tint: vec3, kind: Vehicle, flake: f32 }
 parked: [dynamic]Parked
 
 Cladding :: enum u8 { Lap, Stucco, Panel, Rib, Board, Tile }
@@ -148,6 +148,7 @@ front_door :: proc(h: ^House, x: f32) {
 	pen(n, .Plain, h.trim, .5); kit(n, {x - .85, 2.45, 0}, {x + .85, 2.56, .95})
 	pen(n, .Plain, {.2, .2, .21}, .4); kit(n, {x + .62, 1.3, 0}, {x + .72, 1.5, .03})
 	pen(n, .Light, {1, .86, .62}, .4); kit(n, {x + .60, 1.95, .02}, {x + .74, 2.15, .12})
+	{ q := n.xf * vec4{x + .67, 2.0, .45, 1}; append(&lamps, Lamp{q.xyz, {.55, .46, .32}, 5, false}) }
 	for i in 0 ..< int(rnd(&h.r) * 4) { // pots by the step
 		u, v := x - 1.0 - f32(i) * .34, rr(&h.r, .18, .4)
 		pen(n, .Plain, i % 2 == 0 ? vec3{.52, .29, .20} : vec3{.68, .67, .63}, .8)
@@ -252,7 +253,7 @@ facade_build :: proc(self: int, bd: ^Building, wall: vec3, kind, floors: int, ba
 			if t, _, near := near_track(g.x, g.y); near && t < 4.6 do ok = false
 			if abs(ground(g.x, g.y) - ground(c.x, c.y)) > .35 do ok = false
 		}
-		if ok do append(&parked, Parked{{c.x, ground(c.x, c.y), c.y}, {f.x, 0, f.y}, TINTS[int(rnd(&h.r) * f32(len(TINTS)))], int(rnd(&h.r) * 1.99)})
+		if ok { append(&parked, Parked{{c.x, ground(c.x, c.y), c.y}, {f.x, 0, f.y}, 1, .N_Box, 0}); q := &parked[len(parked) - 1]; q.kind, q.tint, q.flake = vehicle_pick(&h.r, false) }
 	}
 	for i in 0 ..< n {
 		p, q := bd.pts[i], bd.pts[(i + 1) % n]
