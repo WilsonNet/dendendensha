@@ -357,7 +357,7 @@ door_toggle :: proc() {
 	if t.v > .05 { say("Doors are locked while moving", 2); return }
 	if t.door_cmd {
 		_, dep := sched(t, t.next)
-		if clock < dep - 12 && !duty.finished { say("Wait for departure time (hold T to pass time)", 3); return }
+		if clock < dep - 12 && !duty.finished && !lesson.on { say("Wait for departure time (hold T to pass time)", 3); return }
 		t.door_cmd = false
 		return
 	}

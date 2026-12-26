@@ -109,3 +109,37 @@ every_start :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A learner who does only what the card says must finish the lesson with two good stops, and one who
+// brakes late must be given the approach again.
+TRACE :: #config(TRACE, false) // print the lesson once a second
+@(test)
+lesson_works :: proc(t: ^testing.T) {
+	context.allocator = setup()
+	for sloppy in ([]bool{false, true}) {
+		lesson_start()
+		duty.msg_t = 0
+		overran := false
+		time_: f32
+		for k in 0 ..< 25 * 60 * 15 {
+			L := &lesson
+			if L.hold { lesson_enter() } else do sim_step(.04, 0)
+			lesson_step(.04)
+			if L.step == .Finished do break
+			time_ += .04
+			if TRACE && k % 25 == 0 && L.step >= .Cruise && L.retries < 1 { d := (stop_target(player, player.next) - player.s); fmt.printfln("%v d %.1f v %.2f h %d want %d bc %.0f mr %.0f grade %.3f %s", L.step, d, player.v, handle_pos(player), L.want, player.bc, player.mr, grade_at(path_of(player), player.s), L.body) }
+			if k % 12 != 0 do continue // two actions a second
+			if sloppy && L.step == .Stop && L.retries == 0 { player.brake, player.notch = 0, 0; continue }
+			p := handle_pos(player)
+			if L.want != NO_ADVICE && L.want != p { p += L.want > p ? 1 : -1; if p <= 0 || player.doors < .02 { player.notch = max(p, 0); player.brake = max(-p, 0) } }
+			else if L.key == "D" do door_toggle()
+			overran |= L.retries > 0
+			free_all(context.temp_allocator)
+		}
+		fmt.printfln("lesson: step %v after %.0f s, errors %.2f %.2f m, retries %d, over limit %.1f s", lesson.step, time_, lesson.errs[0], lesson.errs[1], lesson.retries, duty.over_t)
+		testing.expect_value(t, lesson.step, Lesson_Step.Finished)
+		testing.expect(t, abs(lesson.errs[0]) < 1.5 && abs(lesson.errs[1]) < 1.5, "advice must lead to a good stop")
+		testing.expect_value(t, lesson.retries, sloppy ? 1 : 0)
+		lesson.on = false
+	}
+}

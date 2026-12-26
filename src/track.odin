@@ -3,6 +3,7 @@ package enoden
 
 import "core:fmt"
 import "core:math"
+import "../forge"
 import "core:math/linalg"
 
 GAUGE :: f32(1.067)
@@ -83,7 +84,7 @@ lay :: proc(p: ^Path, id: int) {
 		m := cb(a, .Near)
 		f := cb(a, .Far)
 		s0, s1 := f32(i), f32(j)
-		pen_dim = k == .Tunnel ? .05 : 1
+		forge.pen_dim = k == .Tunnel ? .05 : 1
 		strip :: proc(b: ^Builder, a, c, ra, rc: vec3, x0, y0, x1, y1, s0, s1: f32) {
 			p0, p1, p2, p3 := a + ra * x0 + {0, y0, 0}, c + rc * x0 + {0, y0, 0}, c + rc * x1 + {0, y1, 0}, a + ra * x1 + {0, y1, 0}
 			nn := normal_of(p0, p2, p1)
@@ -128,12 +129,12 @@ lay :: proc(p: ^Path, id: int) {
 			}
 		}
 	}
-	pen_dim = 1
+	forge.pen_dim = 1
 	r := Rng{u32(id) * 77 + 5}
 	for s: f32 = 0.2; s < p.len; s += 0.64 { // sleepers
 		i := int(s)
 		if twin(id, i) || p.kind[i] == .Street do continue
-		pen_dim = p.kind[i] == .Tunnel ? .05 : 1
+		forge.pen_dim = p.kind[i] == .Tunnel ? .05 : 1
 		m := cb(p.p[i], .Near)
 		conc := hash1(i / 180 + id * 50) < 0.45 && abs(p.curv[i]) < 0.004
 		if conc do pen(m, .Concrete, {.70, .69, .65}, .8); else do pen(m, .Sleeper, {.42 + rnd(&r) * .08, .35, .29}, .9)
@@ -141,7 +142,7 @@ lay :: proc(p: ^Path, id: int) {
 		box(m, 0, {conc ? 1.0 : 1.06, .068, .10}, false)
 		m.xf = 1
 	}
-	pen_dim = 1
+	forge.pen_dim = 1
 	if id == 0 do for q in 0 ..= 1 { // buffer stops
 		s: f32 = q == 0 ? .3 : p.len - .3
 		m := cb(at(p, s))
@@ -167,9 +168,9 @@ tunnel_build :: proc() {
 	for i := a; i < b; i += 3 {
 		j := min(i + 3, b)
 		m := cb(p.p[i], .Far)
-		pen_dim = .05 + .5 * smooth(9, 0, f32(min(i - a, b - i)))
+		forge.pen_dim = .05 + .5 * smooth(9, 0, f32(min(i - a, b - i)))
 		pen(m, .Brick, 1, .9)
-		pen_dim = 1
+		forge.pen_dim = 1
 		per: f32
 		for k in 0 ..< N {
 			u, v := prof(k, 0), prof(k + 1, 0)
@@ -521,8 +522,8 @@ lineside_build :: proc() {
 		pen(m, .Concrete, {.80, .79, .75}, .8); quad(m, a - {0, .3, 0}, b - {0, .3, 0}, b + {0, .5, 0}, a + {0, .5, 0}); box_line(m, a + {0, .5, 0}, b + {0, .5, 0}, .09)
 		pen(m, .Metal, {.86, .87, .86}, .4); box_line(m, a + {0, .5, 0}, a + {0, 1.05, 0}, .025); box_line(m, a + {0, 1.03, 0}, b + {0, 1.03, 0}, .025)
 	}
-	post :: proc(s, off: f32, key: string, face_dir: f32, w, h, y: f32) {
-		p := &world.down
+	post :: proc(s, off: f32, key: string, face_dir: f32, w, h, y: f32, up := false) {
+		p := up ? &world.up : &world.down
 		q := off_at(p, s, off)
 		k := p.kind[idx(p, s)]
 		q.y = k == .Ground ? ground(q.x, q.z) : at(p, s).y - .5
@@ -543,7 +544,13 @@ lineside_build :: proc() {
 	}
 	for i in 0 ..= 19 { s := f32(i) * 500; if s < p.len - 20 && s > 0 do post(s, 2.2, fmt.tprintf("km%d", i), 1, .22, .33, .75) }
 	for c in world.cross do if c.road && int(c.s) % 3 == 0 && near_station(c.s - 90, 10) < 0 && c.s > 120 do post(c.s - 90, -2.2, "whistle", 1, .36, .36, 1.9)
-	for st in 0 ..< 15 { q := stops[st]; e := q.s1 - 2; if st < 14 { post(e, stops[st].side_down < 0 ? f32(2.1) : -2.1, "stop4", 1, .28, .36, 1.9) } }
+	for st in 0 ..< 15 do for sets in 1 ..= 2 { // stopping marks beside the cab window, for two and four cars, both ways
+		q := stops[st]
+		c, h := (q.s0 + q.s1) / 2, f32(sets) * SET_L / 2
+		key := sets == 1 ? "stop2" : "stop4"
+		if st < 14 do post(st == 0 ? 3 + h * 2 : c + h, q.side_down < 0 ? f32(1.95) : -1.95, key, 1, .28, .36, 2.0)
+		if st > 0 do post(st == 14 ? world.up.len - 3 - h * 2 : to_path(-1, c) - h, q.side_up < 0 ? f32(1.95) : -1.95, key, -1, .28, .36, 2.0, true)
+	}
 	post(at_loop_mid(2), -2.6, "signal", 1, 1.3, .26, 2.0)
 }
 at_loop_mid :: proc(i: int) -> f32 { l := world.loops[min(i, len(world.loops) - 1)]; return (l.a + l.b) / 2 }

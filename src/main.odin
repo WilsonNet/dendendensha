@@ -3,6 +3,7 @@ package enoden
 
 import "core:fmt"
 import "core:math"
+import "core:math/linalg"
 import "core:os"
 import "core:slice"
 import "core:strconv"
@@ -24,9 +25,11 @@ Opts :: struct {
 	cam, st, liv, sets: int,
 	s, hour, speed, yaw, pitch, dt: f32,
 	pos:             vec3,
-	have_pos, near, menu, nohud, auto, bench, up: bool,
+	look:            [6]f32, // eye and target in the front car's space
+	have_look, have_pos, near, menu, nohud, auto, bench, up: bool,
 	season, weather: int,
 	run, quit:       f32,
+	lesson:          int, // 1 + step to show
 }
 opts := Opts{w = 1600, h = 900, frames = 6, msaa = 4, cam = -1, st = 0, sets = 2, s = -1, hour = 15.5, season = 1, dt = 1.0 / 60}
 
@@ -51,10 +54,12 @@ parse_args :: proc() {
 		case "season": opts.season = int(n)
 		case "weather": opts.weather = int(n)
 		case "pos": p := strings.split(v, ",", context.temp_allocator); for q, i in p[:min(len(p), 3)] do opts.pos[i], _ = strconv.parse_f32(q); opts.have_pos = true
+		case "look": p := strings.split(v, ",", context.temp_allocator); for q, i in p[:min(len(p), 6)] do opts.look[i], _ = strconv.parse_f32(q); opts.have_look = true
 		case "near": opts.near = true
 		case "quit": opts.quit = n
 		case "run": opts.run = n
 		case "menu": opts.menu = true
+		case "lesson": opts.lesson = max(int(n), 1)
 		case "nohud": opts.nohud = true
 		case "auto": opts.auto = true
 		case "up": opts.up = true
@@ -158,8 +163,8 @@ main :: proc() {
 	plat_table()
 	signs_build(); stage(&t0, "signs")
 	gpu_init(win, opts.msaa); stage(&t0, "gpu")
-	gpu.sign = tex_make(ATLAS, ATLAS, .R8G8B8A8_UNORM, {.SAMPLER, .COLOR_TARGET}, 6)
-	tex_upload(gpu.sign, signs.px, ATLAS, ATLAS, true)
+	gpu.sign = tex_make(ATLAS, ATLAS_H, .R8G8B8A8_UNORM, {.SAMPLER, .COLOR_TARGET}, 6)
+	tex_upload(gpu.sign, signs.px, ATLAS, ATLAS_H, true)
 	delete(signs.px)
 	terrain_build(); stage(&t0, "terrain")
 	buildings_build(); stage(&t0, "buildings")
@@ -182,6 +187,7 @@ main :: proc() {
 	env.season = Season(clamp(opts.season, 0, 3)); env.weather = Weather(clamp(opts.weather, 0, 3))
 	env_snap()
 	env.time = 20
+	view.wiper = -1.9
 	sim_start(7, 1, f64(opts.hour), 0, 2)
 	autopilot = true
 	cam_set(.Drone)
@@ -261,9 +267,11 @@ main :: proc() {
 			horn ||= sdl.GetGamepadButton(pad, .SOUTH)
 		}
 		audio.horn_on = horn
-		app.warp = driving && ks[int(sdl.Scancode.T)] && player.v < .05 && (player.door_cmd || player.going < 0)
-		if app.mode != .Paused do advance(dt, app.warp ? 10 : 1)
-		if app.mode == .Drive && duty.finished && player.v == 0 && player.doors > .9 do app.mode = .Result
+		app.warp = driving && !lesson.on && ks[int(sdl.Scancode.T)] && player.v < .05 && (player.door_cmd || player.going < 0)
+		if app.mode != .Paused && !(app.mode == .Drive && lesson.on && lesson.hold) do advance(dt, app.warp ? 10 : 1)
+		else if app.mode == .Drive do app.pulse += dt
+		if app.mode == .Drive do lesson_step(dt)
+		if app.mode == .Drive && !lesson.on && duty.finished && player.v == 0 && player.doors > .9 do app.mode = .Result
 		if app.mode == .Menu { // cycle the title shot
 			autopilot = true
 			menu_cut -= dt
@@ -279,7 +287,7 @@ advance :: proc(dt: f32, times: int) {
 	for _ in 0 ..< times { sim_step(min(dt, .05), env.rain); people_step(dt) }
 	traffic_step(dt, view.pos, env.night > .8 ? .5 : 1)
 	env.time += dt
-	view.wiper = env.rain > .1 ? math.sin(env.time * 3.1) * .8 : damp(view.wiper, -.8, 3, dt)
+	view.wiper = env.rain > .1 ? damp(view.wiper, math.sin(env.time * 3.1) * .8, 14, dt) : damp(view.wiper, -1.9, 3, dt)
 	for t, i in trains { @(static) prev: [6]bool; if t.player && t.door_cmd != prev[i] do audio.chime_t = 0; prev[i] = t.door_cmd }
 	@(static) ats: bool
 	if player.ats && !ats do audio.ats_t = 1
@@ -314,10 +322,11 @@ key_down :: proc(win: ^sdl.Window, k: sdl.Scancode, rep: bool) {
 	case .X: if !autopilot && !player.emg { player.notch = 0; player.brake = 0 }
 	case .SPACE: if !autopilot { player.notch = 0; player.brake = BRAKES }
 	case .D: if !autopilot do door_toggle()
-	case .F: autopilot = !autopilot; player.notch = 0; player.brake = autopilot ? 0 : (player.v < .1 ? 5 : 0); player.dwell = duty.served == player.next ? 15 : 0
+	case .RETURN: lesson_enter()
+	case .F: if lesson.on { say("The autopilot is off during the lesson", 2); return }; autopilot = !autopilot; player.notch = 0; player.brake = autopilot ? 0 : (player.v < .1 ? 5 : 0); player.dwell = duty.served == player.next ? 15 : 0
 	case ._1, ._2, ._3, ._4, ._5, ._6, ._7: cam_set(Cam_Mode(int(k) - int(sdl.Scancode._1)))
 	case .C: cam_set(Cam_Mode((int(cam.mode) + 1) % 7))
-	case .TAB: app.hud = !app.hud
+	case .TAB: if !app.hud { app.hud = true; app.full = false } else if !app.full && cam.mode == .Cab do app.full = true; else do app.hud = false // cab: small, full, off
 	case .F1: app.help = !app.help
 	case .M: audio.mute = !audio.mute
 	case .K: env.weather = Weather((int(env.weather) + 1) % 4)
@@ -342,6 +351,7 @@ frame :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer, in_: ui.Input, dt: f32, mv: v
 	cam_step(dt, mv)
 	if opts.have_pos { view.pos = opts.pos; view.dir = dir_of(opts.yaw, opts.pitch); view.cab = false; view.rain_glass = 0 }
 	if opts.near { p := path_of(player); d := tan_at(p, player.s) * player.dir; view.pos = at(p, player.s) + d * 7 + right_of(d) * 2.6 + {0, 2.4, 0}; e := at(p, player.s - player.dir * 1.5) + {0, 1.7, 0} - view.pos; l := length3(e); view.dir = e / l; view.cab = false }
+	if opts.have_look { b: [4]Body; bg: [6]mat4; train_bodies(player, &b, &bg); q := opts.look; e, t := (b[0].m * vec4{q[0], q[1], q[2], 1}).xyz, (b[0].m * vec4{q[3], q[4], q[5], 1}).xyz; view.pos = e; view.dir = linalg.normalize(t - e); view.cab = cam.mode == .Cab && opts.look[2] > CAB_BACK; view.near = .03; view.fov = 50 * math.RAD_PER_DEG; view.rain_glass = 0 }
 	env_step(&f, dt)
 	scene_draw(&f, dt)
 	app.fade = min(app.fade + dt * 1.2, 1)
@@ -383,6 +393,7 @@ headless_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer) {
 			duty.served = -1
 		}
 	}
+	if opts.lesson > 0 { begin_lesson(); lesson.step = Lesson_Step(opts.lesson - 1); if lesson.step > .Open { player.next = 1 } }
 	cam.yaw, cam.pitch = opts.yaw, opts.pitch
 	app.fade = 1
 	duty.msg_t = opts.nohud ? 0 : duty.msg_t
@@ -392,6 +403,7 @@ headless_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer) {
 	for i in 0 ..< opts.frames {
 		a := time.tick_now()
 		if !opts.menu do advance(opts.dt, 1); else do env.time += opts.dt
+		lesson_step(opts.dt)
 		_ = frame(ctx, vr, {}, opts.dt, 0, tex)
 		_ = sdl.WaitForGPUIdle(gpu.dev)
 		append(&times, f32(time.duration_milliseconds(time.tick_since(a))))
@@ -402,6 +414,7 @@ headless_run :: proc(ctx: ^ui.Context, vr: ^vsg.Renderer) {
 		slice.sort(times[5:])
 		q := times[5:]
 		fmt.printfln("frame ms: median %.2f  p95 %.2f  tris %.2fM", q[len(q) / 2], q[len(q) * 95 / 100], f32(gpu.drawn_tris) / 1e6)
+		fmt.println("thousand triangles (shadow ground x3, shadow trees x3, moving shadow, world, trees, moving):"); for n in gpu.tris[:10] do fmt.printf(" %d", n / 1000); fmt.println()
 	}
 	if opts.shot != "" { save_png(tex, u32(opts.w), u32(opts.h), opts.shot); fmt.println("saved", opts.shot) }
 	if un := ui.unknown_classes(ctx); len(un) > 0 do fmt.println("unknown classes:", un)

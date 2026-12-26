@@ -49,6 +49,18 @@ void facade(inout Surf s, vec2 uv, float seed, float floors, int style, vec3 rel
     s.alb = mix(s.alb, s.alb * .92, far);
 }
 
+// ---- rolling stock surfaces: relief and wear are functions of object space, so they ride with the train
+vec3 oX, oY, oN;                                          // object-space footprint and facing of this pixel
+vec2 face(vec3 p) { vec3 a = abs(oN); return a.y > a.x && a.y > a.z ? p.xz : a.x > a.z ? p.zy : p.xy; }
+float fine(vec3 p, float k) { return texture(tNoise, face(p) * k).g; }
+float cells(vec3 p, float k) { return texture(tNoise, face(p) * k).b; }
+float fbm(vec3 p, float k) { return texture(tNoise, face(p) * k).r; }
+vec3 relief(vec3 n, vec3 px, vec3 py, float hx, float hy) { // heights in metres one pixel right and down
+    vec3 a = cross(py, n), b = cross(n, px); float d = dot(px, a);
+    return normalize(abs(d) * n - sign(d) * (hx * a + hy * b));
+}
+float weave(vec2 q) { vec2 c = q * 420.0; float s = step(.5, fract((floor(c.x) + floor(c.y)) * .5)); vec2 f = abs(fract(c) - .5); return mix(1.0 - f.x * 2.0, 1.0 - f.y * 2.0, s); }
+
 void main() {
     float dist = length(vRel); vec3 wp = vRel + cam.xyz; vec3 v = -vRel / dist;
     vec3 gn = normalize(vN); if (dot(gn, v) < 0.0 && vMat.x != 1u && vMat.x != 13u) gn = -gn;
@@ -58,6 +70,9 @@ void main() {
     vec4 nz = texture(tNoise, wp.xz * .11), nl = texture(tNoise, wp.xz * .013);
     float detail = smoothstep(70.0, 8.0, dist);
     uint m = vMat.x;
+    bool car = vPar.y > 1.9; float lampOn = car ? vPar.y - 2.0 : vPar.y;
+    vec3 pX = dFdx(vRel), pY = dFdy(vRel); oX = dFdx(vObj); oY = dFdy(vObj); oN = normalize(cross(oX, oY) + 1e-12);
+    float px = max(length(oX), length(oY)) + 1e-6;        // metres per pixel
     if (m == 1u) {                                        // terrain
         vec2 uv = (wp.xz - map.xy) / map.zw; vec4 L = texture(tLand, uv); vec2 rd = texture(tRoad, uv).rg;
         float slope = 1.0 - gn.y; float n1 = nz.r, n2 = texture(tNoise, wp.xz * .9).g;
@@ -137,25 +152,92 @@ void main() {
     } else if (m == 12u) {                                // glazing (alpha blended pass)
         s.alb = vec3(.02, .028, .03); s.rough = .04; alpha = mix(.18, .92, pow(1.0 - abs(dot(gn, v)), 3.0)); s.n = normalize(gn + (nz.rgb - .5) * .006);
         if (vMat.y > 0u) alpha *= .30;
+        if (vMat.z == 2u) {                               // instrument glass: only what it mirrors, plus a little dust
+            vec3 r = reflect(-v, gn); float F = .04 + .96 * pow(1.0 - sat(dot(gn, v)), 5.0); vec3 cp = carPos(vRel);
+            float w = cabp.x > .5 ? cabWindows(cp, carDir(r), .30) : .4; float dust = fbm(vObj, 5.0) * .035;
+            vec3 sky = skyLod(normalize(vec3(r.x, abs(r.y) + .01, r.z)), 1.5) * w;
+            float a = max(F * 1.3, .004) + dust; oCol = vec4((sky * F * 1.3 + skyLod(vec3(0, 1, 0), 5.0) * .5 * dust * vCol.a) / a, a); oDepth = dist; return;
+        }
     } else if (m == 14u) { vec2 q = fract(vUV / .3) - .5; float d = smoothstep(.13, .09, length(fract(vUV * 13.33) - .5) * .35 + .0) ; s.alb = vec3(.62, .42, .03) * (.75 + nz.r * .35); s.alb *= 1.0 - .25 * max(line(q.x, .49, .01) < .5 ? 1.0 : 0.0, 0.0); s.alb *= .85 + .3 * d * detail; s.rough = .75;
-    } else if (m == 15u) { vec4 t = texture(tSign, vUV); s.alb = t.rgb * t.rgb; s.rough = .4; s.emi = s.alb * P * (vMat.z == 1u ? 1.2 : night * .85); if (t.a < .4) discard;
+    } else if (m == 15u) { vec4 t = texture(tSign, vUV); s.alb = t.rgb * t.rgb; s.rough = .4; s.emi = s.alb * P * (vMat.z == 1u ? 1.2 : vMat.z >= 2u ? cabp.y * (vMat.z == 2u ? .22 : .45) : night * .85); if (t.a < .4) discard;
         if (dot(normalize(vN), v) < 0.0) { s.alb = vec3(.32, .33, .33); s.emi = vec3(0); }   // bare metal behind
+        if (vMat.z == 2u) { s.metal = .55; s.rough = .36 + .25 * fbm(vObj, 6.0); s.alb *= .8 + .35 * fine(vObj, 9.0); }   // engraved plate
+        if (vMat.z == 3u) s.rough = .55;
     } else if (m == 16u) { float on = vMat.z == 0u ? night : vMat.z == 1u ? 1.0 : vMat.z == 2u ? vPar.x : vMat.z == 3u ? vPar.y : vMat.z == 4u ? vPar.z : vPar.w; s.emi = s.alb * P * 14.0 * on; s.alb *= .35; s.rough = .3;
-    } else if (m == 17u) {                                // coach enamel
-        s.rough = .20 + .12 * nz.g; s.n = normalize(gn + (texture(tNoise, vObj.zy * .35).rgb - .5) * .02); float dust = smoothstep(1.7, .7, vObj.y); s.alb = mix(s.alb, vec3(.16, .13, .10), dust * .30); s.rough += dust * .25;
+    } else if (m == 17u) {                                // coach enamel: brushed-on coats over sheet steel
+        bool roof = vMat.z == 1u; float big = fbm(vObj, .9), sm = fine(vObj, 2.2), grit = fine(vObj, 11.0);
+        float k = smoothstep(.02, .002, px);
+        #define EN(p) ((fbm(p, .55) * .0045 + fine(p, 3.0) * .00022 * k))
+        float h = EN(vObj); s.n = relief(gn, pX, pY, EN(vObj + oX) - h, EN(vObj + oY) - h);
+        s.rough = .16 + .16 * sm; s.alb *= .93 + .12 * big;
+        vec2 f = face(vObj); float run = texture(tNoise, vec2(f.x * 2.3, f.y * .10)).g * step(abs(oN.y), .6);
+        float streak = smoothstep(.55, .85, run) * smoothstep(1.0, 1.9, 3.3 - vObj.y) ; s.alb = mix(s.alb, s.alb * .62 + vec3(.012, .010, .008), streak * .38); s.rough += streak * .18;
+        float dust = smoothstep(1.55, .75, vObj.y + (big - .5) * .5); s.alb = mix(s.alb, vec3(.155, .125, .095) * (.7 + grit * .6), dust * (.28 + .30 * grit)); s.rough += dust * .35;
+        if (roof) { float soot = smoothstep(.75, .1, abs(vObj.x)) * .55 + fbm(vObj, .35) * .5; s.alb = mix(s.alb, vec3(.035, .030, .027), sat(soot) * .62) * (.75 + grit * .5); s.rough = .82; }
+        float chip = smoothstep(.80, .84, cells(vObj, 1.7) * .55 + grit * .5) * dust; s.alb = mix(s.alb, vec3(.10, .045, .025), chip);
+    } else if (m == 25u) {                                // wrinkle paint
+        float k = smoothstep(.0011, .00025, px);
+        #define WR(p) (cells(p, 26.0) * .00030 + fine(p, 40.0) * .00010)
+        float h = WR(vObj); s.n = relief(gn, pX, pY, (WR(vObj + oX) - h) * k, (WR(vObj + oY) - h) * k);
+        float wear = fbm(vObj, 3.0), dust = fine(vObj, 7.0); s.rough = mix(.62, .46, k) + .15 * wear; s.alb *= .82 + .30 * wear; s.ao *= mix(1.0, .72 + .5 * cells(vObj, 26.0), k);
+        s.alb += vec3(.030, .027, .022) * smoothstep(.55, .95, dust) * sat(gn.y);
+        float edge = sat(length(fwidth(gn)) / (px * 260.0) - .45); s.alb = mix(s.alb, vec3(.30, .29, .27), sat(edge) * smoothstep(.45, .7, dust) * .6);   // paint rubbed off the corners
+    } else if (m == 26u) {                                // brushed, turned or plated metal
+        vec2 f = face(vObj); float k = smoothstep(.004, .0006, px), a = texture(tNoise, vec2(f.x * 1.5, f.y * 60.0)).g, smear = fbm(vObj, 7.0);
+        s.metal = .95; s.rough = .07 + P * .62 + .16 * smear * smear + .05 * a * k; s.alb *= .90 + .14 * a * k - .10 * smear;
+        s.n = normalize(gn + (a - .5) * .05 * k * P * normalize(pY)); 
+    } else if (m == 27u) {                                // plush moquette
+        vec2 f = face(vObj); float k = smoothstep(.0016, .0004, px), wv = weave(f); float d = abs(fract(f.x * 16.0) - .5) + abs(fract(f.y * 16.0) - .5);
+        s.alb *= mix(1.0, 1.45, smoothstep(.17, .13, d) * (vMat.z == 1u ? 0.0 : .7)) * mix(.82, .55 + .55 * wv, k) * (.8 + .4 * fbm(vObj, 1.6));
+        s.rough = .95; s.alb += s.alb * pow(1.0 - sat(dot(gn, v)), 3.0) * 1.6;
+        #define PL(p) (fine(p, 14.0) * .0009)
+        float h = PL(vObj); s.n = relief(gn, pX, pY, PL(vObj + oX) - h, PL(vObj + oY) - h);
+    } else if (m == 28u) {                                // oiled floor boards, worn pale down the middle
+        float bw = .088, x = vUV.x / bw, id = floor(x), fx = fract(x) - .5, z = vUV.y + h11(id + 3.0) * 7.0, id2 = floor(z / 2.6), aa = fwidth(x) + .004;
+        float g = texture(tNoise, vec2(x * .35 + id * .37, z * .22 + id2)).g, ring = texture(tNoise, vec2(x * .9 + id * .7, z * .035)).r;
+        s.alb *= (.70 + .45 * h11(id * 7.0 + id2)) * (.62 + .60 * g) * (.75 + .5 * ring);
+        float gap = max(line(abs(fx) - .5, .035, aa), line((fract(z / 2.6) - .5) * 2.6 - 1.298, .003, fwidth(z)));
+        float walk = smoothstep(.75, .1, abs(vUV.x)); s.alb = mix(s.alb, vec3(dot(s.alb, vec3(.33))) * vec3(1.25, 1.12, .95), walk * .35);
+        s.alb *= 1.0 - gap * .85; s.rough = mix(.30, .55, walk * .7 + g * .3) + gap * .4; s.n = normalize(gn + vec3(g - .5, 0, 0) * .10);
+    } else if (m == 29u) {                                // underframe: paint, brake dust, oil, rust
+        if (vMat.z == 1u) {                               // hammered grey enamel on cab castings
+            float k = smoothstep(.0016, .0004, px);
+            #define HM(p) (cells(p, 9.0) * .0007)
+            float h = HM(vObj); s.n = relief(gn, pX, pY, (HM(vObj + oX) - h) * k, (HM(vObj + oY) - h) * k); s.rough = .24 + .1 * fbm(vObj, 4.0); s.alb *= .85 + .3 * cells(vObj, 9.0);
+        } else {
+            float a = fbm(vObj, 1.4), g = fine(vObj, 6.0), k = smoothstep(.012, .002, px); s.rough = .45 + P * .4;
+            s.alb = mix(s.alb, vec3(.128, .100, .076) * (.55 + g * .9), sat(.30 + .55 * sat(gn.y) + (a - .5) * 1.3) * .75);
+            s.alb = mix(s.alb, vec3(.120, .062, .034), smoothstep(.64, .84, a * .6 + g * .5) * .45);
+            float oil = smoothstep(.62, .75, fbm(vObj + 3.7, 1.1)); s.alb *= 1.0 - .55 * oil; s.rough = mix(s.rough, .28, oil * .8);
+            #define UN(p) (fine(p, 9.0) * .0016 + cells(p, 5.0) * .0006)
+            float h = UN(vObj); s.n = relief(gn, pX, pY, (UN(vObj + oX) - h) * k, (UN(vObj + oY) - h) * k);
+        }
     } else if (m == 20u) { s.metal = .85; s.rough = .35 + P * .5; s.alb *= .8 + nz.g * .3;
     } else if (m == 21u) { s.rough = .16; if (vObj.y < .32) { s.rough = .8; }
-    } else if (m == 22u) {                                // saloon interior: lit by its own lamps
-        s.inside = 1.0; s.rough = .6; float lamp = vPar.y; s.emi = s.alb * vec3(1., .93, .8) * lamp * (.30 + .35 * sat(gn.y * .5 + .5)); outdoors = 0.0;
+    } else if (m == 22u) {                                // painted lining of saloon and cab
+        s.inside = 1.0; s.rough = .42 + .2 * nz.g; outdoors = 0.0; s.alb *= .93 + .10 * fbm(vObj, .8);
+        if (!car) { s.rough = .6; s.emi = s.alb * vec3(1., .93, .8) * lampOn * (.30 + .35 * sat(gn.y * .5 + .5)); }
+        #define IN(p) (fine(p, 6.0) * .00012)
+        float h = IN(vObj), k = smoothstep(.006, .001, px); s.n = relief(gn, pX, pY, (IN(vObj + oX) - h) * k, (IN(vObj + oY) - h) * k);
+        float scuff = smoothstep(1.75, 1.1, vObj.y) * smoothstep(.55, .8, fine(vObj, 1.3)); s.alb *= 1.0 - .22 * scuff;
     } else if (m == 23u) {                                // plant bed / grass strip
         float n = texture(tNoise, wp.xz * .8).g; s.alb *= .5 + n; s.rough = .95; s.trans = .3;
     } else if (m == 24u) {                                // stone paving between street rails
         vec2 q = vUV * vec2(1.6, 1.1); q.x += .5 * mod(floor(q.y), 2.0); vec2 f = fract(q); s.alb *= .75 + .4 * h12(floor(q)); s.alb *= 1.0 - .4 * max(line(f.x, .03, .02), line(f.y, .03, .02)) * detail; s.rough = .85;
     } else s.rough = max(P, .05);
+    bool saloon = car && m != 17u && m != 12u && m != 16u && abs(vObj.x) < 1.16 && vObj.y > 1.0 && vObj.y < 3.49 && vObj.z > .15 && vObj.z < 10.47;
+    if (saloon || (!car && m == 26u && vObj.x < 0.0 && vObj.x > -.03 && vObj.y > 1.0)) room = 1.0;
+    if (saloon) {                                         // two rows of tubes; the lining bounces most of it
+        outdoors = 0.0; vec3 a = vec3(.42, 3.37, vObj.z) - vObj, b = vec3(-.42, 3.37, vObj.z) - vObj; vec3 L = vec3(1., .93, .80) * lampOn;
+        float d = .55 + .45 * sat(gn.y); d *= .5 / (.35 + min(dot(a, a), dot(b, b)) * .32);
+        s.emi += s.alb * (1.0 - s.metal * .5) * L * d * mix(.35, 1.0, s.ao) * .55;
+        if (s.metal > .5) { vec3 r = reflect(-v, s.n); s.emi += s.alb * L * pow(sat(r.y), mix(40., 3., s.rough)) * .6; }
+    }
+    if (inCab(carPos(vRel))) { outdoors = 0.0; if (m != 12u && m != 16u && m != 15u) s.emi += s.alb * vec3(1., .74, .45) * cabp.y * .012 * s.ao; }
     if (outdoors > .5 && m != 12u && m != 16u) {          // rain darkens and smooths upward faces
         float up = sat(gn.y * 1.2 + .15); s.alb *= 1.0 - wet * .35 * up; s.rough = mix(s.rough, s.rough * .35 + .03, wet * up * .85);
     }
-    if (m == 17u || m == 22u || (vMat.w == 1u && m == 0u)) s.ao *= 1.0 - headd.w * .95;   // rolling stock in the tunnel; headd.w is per view
+    if ((m >= 25u && m <= 29u) || m == 17u || m == 22u || (vMat.w == 1u && m == 0u)) s.ao *= 1.0 - headd.w * .95;   // rolling stock in the tunnel; headd.w is per view
     vec3 c = shade(s, vRel, dist, gn);
     oCol = vec4(fog(c, vRel, dist), alpha); oDepth = dist;
 }

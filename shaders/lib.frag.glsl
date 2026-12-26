@@ -11,9 +11,9 @@ vec3 skyLod(vec3 d, float lod) { return textureLod(tSky, skyUV(d), lod).rgb; }
 
 float shadowAt(vec3 rel, vec3 n, float dist) {
     if (suncol.r + suncol.g + suncol.b < 1e-4) return 1.0;
-    int c = dist < 26.0 ? 0 : dist < 110.0 ? 1 : 2;
+    int c = dist < cabp.z ? 0 : dist < 100.0 ? 1 : 2;
     if (dist > 480.0) return 1.0;
-    float bias = c == 0 ? .03 : c == 1 ? .09 : .35;
+    float bias = c == 0 ? .03 * cabp.z / 26.0 : c == 1 ? .09 : .35;
     vec4 p = shadow[c] * vec4(rel + n * bias * 1.6, 1.0);
     vec2 lo = vec2(float(c & 1), float(c >> 1)) * .5 + .001, hi = lo + .498;
     float a = h12(gl_FragCoord.xy) * 6.283; mat2 r = mat2(cos(a), sin(a), -sin(a), cos(a));
@@ -45,6 +45,20 @@ vec3 lightOne(vec3 l, vec3 radiance, vec3 n, vec3 v, vec3 alb, vec3 f0, float ro
     return (alb / PI * (1.0 - F) + F * min(D_ggx(sat(dot(n, h)), a) * V_sg(nv, nl, a), 60.0)) * radiance * nl;
 }
 struct Surf { vec3 alb, n, emi; float rough, metal, ao, trans, inside; };
+// Seen from the cab: position and direction in the car's own space (x left, y up from the rail, z forward).
+vec3 carDir(vec3 d) { vec3 f = headd.xyz, l = normalize(cross(vec3(0, 1, 0), f)), u = cross(f, l); return vec3(dot(d, l), dot(d, u), dot(d, f)); }
+vec3 carPos(vec3 rel) { return carDir(rel - headp.xyz) + vec3(0, 1.55, 12.4); }
+bool inCab(vec3 p) { return cabp.x > .5 && abs(p.x) < 1.17 && p.y > 1.0 && p.y < 3.5 && p.z > 10.3 && p.z < 12.16; }
+// How much of a reflected ray leaves through the cab windows.
+float cabWindows(vec3 p, vec3 r, float rough) {
+    float e = .03 + rough * .45, w = 0.0;
+    if (r.z > .02) { vec3 q = p + r * ((12.12 - p.z) / r.z); float bar = smoothstep(.0, e * .6 + .01, abs(abs(q.x) - .51) - .035);
+        w = smoothstep(-e, e, 1.06 - abs(q.x)) * smoothstep(-e, e, q.y - 1.90) * smoothstep(-e, e, 2.82 - q.y) * bar; }
+    if (abs(r.x) > .02) { vec3 q = p + r * ((1.18 * sign(r.x) - p.x) / r.x);
+        w = max(w, smoothstep(-e, e, .30 - abs(q.z - 11.28)) * smoothstep(-e, e, q.y - 1.88) * smoothstep(-e, e, 2.84 - q.y)); }
+    return w;
+}
+float room = 0.0;                                         // 1 inside the saloon: reflections show the lining, not the sky
 vec3 shade(Surf s, vec3 rel, float dist, vec3 gn) {
     vec3 v = -rel / dist; vec3 f0 = mix(vec3(.04), s.alb, s.metal), alb = s.alb * (1.0 - s.metal);
     float sh = shadowAt(rel, gn, dist) * cloudShadow(rel.xz + cam.xz);
@@ -58,6 +72,8 @@ vec3 shade(Surf s, vec3 rel, float dist, vec3 gn) {
     vec3 r = reflect(-v, s.n); float nv = max(dot(s.n, v), .0);
     vec3 F = f0 + (max(vec3(1.0 - s.rough), f0) - f0) * pow(1.0 - nv, 5.0);
     vec3 env = skyLod(normalize(vec3(r.x, abs(r.y) + .01, r.z)), s.rough * 6.0) * mix(1.0, .35, sat(-r.y * 3.0));
+    env = mix(env, vec3(dot(amb, vec3(.33))) * vec3(1.0, .97, .90) * .75, room * .85);
+    vec3 cp = carPos(rel); if (inCab(cp)) { float w = cabWindows(cp, carDir(r), s.rough); env = env * w * .7 + amb * vec3(.95, 1.0, .92) * mix(.30, .75, s.metal) * (1.0 - w); s.ao = .22 + .78 * s.ao; amb *= 2.0; }
     float amo = s.ao * (1.0 - s.inside * .45);
     c += (alb * (amb + bounce) + env * F * (1.0 - s.rough * .65)) * amo;
     // night: headlight beam and lamps

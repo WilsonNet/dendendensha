@@ -14,7 +14,7 @@ vec3 agx(vec3 c) {   // AgX (Troy Sobotka), minimal polynomial fit
 }
 void main() {
     vec2 p = uv; vec2 px = 1.0 / misc.xy; float drops = 0.0;
-    if (q.x > 0.0 && textureLod(tZ, uv, 0.0).r > 1.5) {   // rain on the cab glass: beads that slide, wiped by an arc
+    if (q.x > 0.0 && textureLod(tZ, uv, 0.0).r > 2.3) {   // rain on the cab glass: beads that slide, wiped by an arc
         vec2 a = uv * vec2(misc.x / misc.y, 1.0); vec2 off = vec2(0);
         for (int k = 0; k < 3; k++) { float sc = 9.0 + 11.0 * float(k); vec2 g = a * sc; float col = floor(g.x); g.y -= cam.w * (.15 + .5 * h11(col + float(k) * 9.0)) * (k == 0 ? 1.4 : .12); vec2 id = floor(g), f = fract(g) - .5; vec3 r = h32(id + float(k) * 31.0); vec2 c = (r.xy - .5) * .6; float R = .10 + .20 * r.z; vec2 e = (f - c) * vec2(1.0, .75); float m = smoothstep(R, R * .3, length(e)) * step(1.0 - q.x * .75, fract(r.z * 7.0 + r.x)); off += e * m * 1.5 / sc * 4.0; drops = max(drops, m); }
         vec2 piv = vec2(misc.x / misc.y * .5, 1.12); vec2 e = a - piv; float ang = atan(e.x, -e.y), cur = w.x; float since = abs(ang - cur); float clear = length(e) < 1.02 && abs(ang) < .78 ? smoothstep(.0, 1.5, since) * .75 : 1.0; off *= clear; drops *= clear;

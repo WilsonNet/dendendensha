@@ -29,16 +29,15 @@ Frame_U :: struct {
 	misc:    vec4,
 	maprect: vec4,
 	truesun: vec4,
+	cabp:    vec4,
 	lights:  [32]vec4,
 }
 Obj_U :: struct { model: mat4, tint: vec4, par: vec4 }
 
-Range :: struct { first, count: u32 }
-Mesh :: struct { solid, glass: Range, r: f32 }
 Layer :: enum { Far, Near }           // Near geometry is dropped past NEAR_DIST
 NEAR_DIST :: f32(340)
 Chunk :: struct { lo, hi: vec3, rng: [Layer]Range }
-Draw :: struct { m: Mesh, model: mat4, tint: vec3, par: vec4, shadow: bool }
+Draw :: struct { m: Mesh, model: mat4, tint: vec3, par: vec4, shadow, hidden: bool } // hidden: casts a shadow only
 Instance :: struct { pos: vec4, par: vec4 }
 Tree_Chunk :: struct { lo, hi: vec3, kind: [3]Range }
 Wire :: struct { a, b: vec4 }
@@ -61,8 +60,9 @@ Gpu :: struct {
 	chunks:                                    [dynamic]Chunk,
 	trees:                                     [dynamic]Tree_Chunk,
 	wire_chunks:                               [dynamic]Wire_Chunk,
-	tree_mesh:                                 [3][3]Mesh, // kind, lod (2 = shadow caster)
+	tree_mesh:                                 [3][4]Mesh, // kind, lod (2 = near shadow caster, 3 = far)
 	draws:                                     [dynamic]Draw,
+	tris: [12]u32, tk: int, // triangles by pass: shadow cascade ground 0-2, trees 3-5, moving 6, world 7, trees 8
 	drawn_tris:                                u32,
 }
 gpu: Gpu
@@ -356,9 +356,11 @@ box_dist :: proc(p, lo, hi: vec3) -> f32 {
 	return linalg.length(d)
 }
 
-push_draw :: proc(m: Mesh, model: mat4, tint: vec3 = 1, par: vec4 = 0, shadow := true) { append(&gpu.draws, Draw{m, model, tint, par, shadow}) }
+push_draw :: proc(m: Mesh, model: mat4, tint: vec3 = 1, par: vec4 = 0, shadow := true) { append(&gpu.draws, Draw{m, model, tint, par, shadow, false}) }
+push_caster :: proc(m: Mesh, model: mat4) { append(&gpu.draws, Draw{m, model, 1, 0, true, true}) }
 
 CASCADE_R := [3]f32{16, 70, 330}
+CASCADE_CAB := [3]f32{3.2, 60, 330} // sharp shadows on the desk
 
 // Fills the camera and shadow part of the frame block and renders everything into `out`.
 render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl.GPUTexture, shadows: bool) {
@@ -378,6 +380,7 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 	w := &world
 	f.maprect = {w.x0 - w.cell / 2, w.z0 - w.cell / 2, f32(w.w) * w.cell, f32(w.h) * w.cell}
 	g.drawn_tris = 0
+	g.tris = 0
 
 	// ---- sky lookup
 	{
@@ -398,6 +401,7 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 		if q.count == 0 do return
 		sdl.DrawGPUIndexedPrimitives(p, q.count, n, q.first, 0, first_inst)
 		gpu.drawn_tris += q.count / 3 * n
+		gpu.tris[gpu.tk] += q.count / 3 * n
 	}
 	still := Obj_U{model = translate(-v.pos), tint = 1}
 
@@ -408,7 +412,7 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 		l := f.sun.xyz
 		ls, lt := basis(l)
 		for c in 0 ..< 3 {
-			R := CASCADE_R[c]
+			R := v.cab ? CASCADE_CAB[c] : CASCADE_R[c]
 			ctr := v.pos + fw * R * (c == 0 ? 0.55 : 0.72)
 			texel := 2 * R / (SHADOW_SIZE / 2)
 			a, b := linalg.dot(ctr, ls), linalg.dot(ctr, lt) // snap to texels so shadows do not crawl
@@ -428,10 +432,12 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 			bind_geo(p)
 			sdl.PushGPUVertexUniformData(cmd, 0, &su, size_of(su))
 			sdl.PushGPUVertexUniformData(cmd, 1, &still, size_of(Obj_U))
+			g.tk = c
 			for &k in g.chunks do if visible(pl[:], k.lo, k.hi) {
 				draw_range(p, k.rng[.Far])
 				if c < 2 do draw_range(p, k.rng[.Near])
 			}
+			g.tk = 6
 			for &d in g.draws {
 				if !d.shadow do continue
 				o3 := vec3{d.model[0, 3], d.model[1, 3], d.model[2, 3]}
@@ -440,11 +446,12 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 				sdl.PushGPUVertexUniformData(cmd, 1, &ob, size_of(Obj_U))
 				draw_range(p, d.m.solid)
 			}
+			g.tk = 3 + c
 			sdl.BindGPUGraphicsPipeline(p, g.pipe[.Shadow_Inst])
 			bind_geo(p)
 			ib := sdl.GPUBufferBinding{buffer = g.inst}
 			sdl.BindGPUVertexBuffers(p, 1, &ib, 1)
-			for &k in g.trees do if visible(pl[:], k.lo, k.hi) do for q, i in k.kind do draw_range(p, g.tree_mesh[i][2].solid, q.count, q.first)
+			for &k in g.trees do if visible(pl[:], k.lo, k.hi) do for q, i in k.kind do draw_range(p, g.tree_mesh[i][c < 2 ? 2 : 3].solid, q.count, q.first)
 		}
 		sdl.EndGPURenderPass(p)
 	}
@@ -476,8 +483,10 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 		draw_range(p, glass ? d.m.glass : d.m.solid)
 	}
 	seen :: proc(d: ^Draw, pl: []vec4) -> bool { o := vec3{d.model[0, 3], d.model[1, 3], d.model[2, 3]}; return visible(pl, o - d.m.r, o + d.m.r) }
-	for &d in g.draws do if seen(&d, pl[:]) do put(cmd, p, &d, v, false)
+	g.tk = 9
+	for &d in g.draws do if !d.hidden && seen(&d, pl[:]) do put(cmd, p, &d, v, false)
 	sdl.PushGPUVertexUniformData(cmd, 1, &still, size_of(Obj_U))
+	g.tk = 7
 	order := make([dynamic][2]f32, 0, len(g.chunks), context.temp_allocator) // near to far for early z
 	for &k, i in g.chunks do if visible(pl[:], k.lo, k.hi) do append(&order, [2]f32{box_dist(v.pos, k.lo, k.hi), f32(i)})
 	sort_pairs(order[:])
@@ -486,13 +495,15 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 		draw_range(p, k.rng[.Far])
 		if o.x < NEAR_DIST do draw_range(p, k.rng[.Near])
 	}
+	g.tk = 8
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Inst])
 	bind_env(p)
 	bind_geo(p)
 	ib := sdl.GPUBufferBinding{buffer = g.inst}
 	sdl.BindGPUVertexBuffers(p, 1, &ib, 1)
 	for &k in g.trees do if visible(pl[:], k.lo, k.hi) {
-		lod := box_dist(v.pos, k.lo, k.hi) < 130 ? 0 : 1
+		dist := box_dist(v.pos, k.lo, k.hi)
+		lod := dist < 110 ? 0 : dist < 240 ? 1 : 3
 		for q, i in k.kind do draw_range(p, g.tree_mesh[i][lod].solid, q.count, q.first)
 	}
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Sky])
@@ -512,7 +523,7 @@ render_world :: proc(cmd: ^sdl.GPUCommandBuffer, f: ^Frame_U, v: View, out: ^sdl
 	sdl.BindGPUGraphicsPipeline(p, g.pipe[.Glass])
 	bind_env(p)
 	bind_geo(p)
-	for &d in g.draws do if d.m.glass.count > 0 && seen(&d, pl[:]) do put(cmd, p, &d, v, true)
+	for &d in g.draws do if !d.hidden && d.m.glass.count > 0 && seen(&d, pl[:]) do put(cmd, p, &d, v, true)
 	if f.wx.x > 0.02 {
 		sdl.BindGPUGraphicsPipeline(p, g.pipe[.Rain])
 		bind_env(p)

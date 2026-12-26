@@ -14,6 +14,7 @@ layout(std140, set = FSET, binding = 0) uniform Frame {
     vec4 misc;          // resolution xy, light count, true sun elevation (radians)
     vec4 map;           // world x0, z0, size x, size z
     vec4 truesun;       // direction to the sun, w = season (0 spring .. 3 winter)
+    vec4 cabp;          // 1 when seen from the cab, cab darkness, reach of the sharpest shadows, -
     vec4 lights[32];    // (camera relative xyz, radius), (rgb, -)
 };
 const float PI = 3.14159265;

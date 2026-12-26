@@ -1,5 +1,5 @@
-// Mesh builder: everything visible in the game is modelled here in code, no asset files.
-package enoden
+// Forge: model, texture, light-bake and animate in plain Odin. See README.md.
+package forge
 
 import "core:math"
 import "core:math/linalg"
@@ -13,6 +13,7 @@ mat4 :: matrix[4, 4]f32
 Mat :: enum u8 {
 	Plain = 0, Terrain, House, Apartment, Tile, Sheet, Ballast, Sleeper, Rail, Concrete, Asphalt, Brick, Glass, Foliage,
 	Tactile, Sign, Light, Enamel, Wood, Shop, Metal, Car_Paint, Interior, Grass, Paving,
+	Panel, Brushed, Cloth, Planks, Under,
 }
 
 Vertex :: struct {
@@ -22,6 +23,9 @@ Vertex :: struct {
 	uv:  vec2,
 	mat: [4]u8, // material, parameter, sub-kind, 1 = tinted per object
 }
+
+Range :: struct { first, count: u32 }
+Mesh :: struct { solid, glass: Range, r: f32 } // index ranges, bounding radius
 
 Builder :: struct {
 	v:   [dynamic]Vertex,

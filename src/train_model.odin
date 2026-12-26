@@ -1,6 +1,7 @@
 // Rolling stock, cab, road vehicles and people. Car space: +z towards the front, +x to the left, y = 0 at rail top.
 package enoden
 
+import "../forge"
 import "core:fmt"
 import "core:math"
 import "core:math/linalg"
@@ -17,22 +18,24 @@ Livery :: struct {
 	wood:                bool,
 	no:                  [2]string,
 	motor_pitch:         f32,
+	style:               int, // front: 0 three windows, 1 framed panorama, 2 full-width, 3 panorama with centre lamp
+	rake:                f32,
 }
 LIVERIES := [5]Livery{
-	{"300形 305編成", "Series 300, 1960", {.13, .36, .25}, {.93, .84, .62}, {.13, .36, .25}, {.93, .84, .62}, {.45, .46, .45}, false, true, {"305", "355"}, 1.0},
-	{"1000形", "Series 1000, 1979", {.12, .37, .27}, {.94, .88, .70}, {.94, .88, .70}, {.86, .30, .16}, {.62, .63, .62}, false, false, {"1001", "1051"}, 1.12},
-	{"2000形", "Series 2000, 1990", {.11, .33, .24}, {.95, .90, .74}, {.95, .90, .74}, {.95, .90, .74}, {.60, .61, .60}, true, false, {"2001", "2051"}, 1.2},
-	{"10形", "Series 10, 1997", {.17, .13, .33}, {.95, .89, .74}, {.17, .13, .33}, {.86, .67, .28}, {.55, .56, .57}, false, false, {"10", "60"}, 1.25},
-	{"20形", "Series 20, 2002", {.10, .34, .25}, {.95, .90, .72}, {.10, .34, .25}, {.88, .70, .30}, {.60, .61, .60}, false, false, {"22", "62"}, 1.3},
+	{"300形 305編成", "Series 300, 1960", {.225, .43, .315}, {.92, .83, .59}, {.225, .43, .315}, {.92, .83, .59}, {.36, .37, .36}, false, true, {"305", "355"}, 1.0, 0, 0},
+	{"1000形", "Series 1000, 1979", {.205, .455, .36}, {.94, .90, .78}, {.94, .90, .78}, {.94, .90, .78}, {.50, .52, .51}, false, false, {"1001", "1051"}, 1.12, 1, .06},
+	{"2000形", "Series 2000, 1990", {.18, .41, .325}, {.94, .90, .77}, {.94, .90, .77}, {.94, .90, .77}, {.50, .52, .51}, true, false, {"2001", "2051"}, 1.2, 2, .09},
+	{"10形", "Series 10, 1997", {.165, .185, .37}, {.94, .88, .72}, {.165, .185, .37}, {.84, .67, .30}, {.40, .42, .44}, false, false, {"10", "60"}, 1.25, 3, .02},
+	{"20形", "Series 20, 2002", {.185, .43, .335}, {.94, .89, .73}, {.185, .43, .335}, {.86, .69, .32}, {.42, .44, .43}, false, false, {"22", "62"}, 1.3, 3, .02},
 }
-Car_Model :: struct { body, door, roof_panto: Mesh }
+Car_Model :: struct { body, far: Mesh, door: [2]Mesh } // far: light version beyond 60 m, also the shadow caster
 Models :: struct {
 	car:                                    [5]Car_Model,
-	bogie, wheelset, panto_lo, panto_hi:    Mesh,
-	lever, brake, needle, wiper, deadlight: Mesh,
+	bogie, wheelset, panto_lo, panto_hi, panto_z: Mesh,
+	lever, brake, needle, wiper, pilot, strap: Mesh,
 	arm, xlamp, signal:                     Mesh,
 	vehicle:                                [4]Mesh,
-	person:                                 [4]Mesh,
+	person, seated:                         [4]Mesh,
 	surfer, kite:                           Mesh,
 }
 models: Models
@@ -187,16 +190,6 @@ car_body :: proc(b: ^Builder, L: Livery, no: string) -> Mesh {
 	box2(b, {-1.15, 2.85, CZ - .03}, {1.15, 3.3, CZ})
 	for x in ([]f32{-1.13, -.40, .30, 1.13}) do box2(b, {x - .03, 1.9, CZ - .035}, {x + .03, 2.9, CZ + .005})
 	pen(b, .Glass, 1, 0); quad(b, {-1.12, 1.95, CZ}, {-.42, 1.95, CZ}, {-.42, 2.85, CZ}, {-1.12, 2.85, CZ}); quad(b, {.30, 1.95, CZ}, {1.12, 1.95, CZ}, {1.12, 2.85, CZ}, {.30, 2.85, CZ})
-	pen(b, .Interior, {.34, .42, .37}, 0)
-	box2(b, {-.02, FLOOR, CAR_L - .62}, {1.02, 1.66, CAR_L - .26}); box2(b, {-1.02, FLOOR, CAR_L - .45}, {-.32, 1.55, CAR_L - .26})
-	pen(b, .Interior, {.24, .28, .26}, 0) // desk top and instrument hood
-	quad(b, {-.04, 1.66, CAR_L - .66}, {1.04, 1.66, CAR_L - .66}, {1.04, 1.70, CAR_L - .40}, {-.04, 1.70, CAR_L - .40})
-	quad(b, {-.04, 1.70, CAR_L - .40}, {1.04, 1.70, CAR_L - .40}, {1.04, 1.955, CAR_L - .31}, {-.04, 1.955, CAR_L - .31}); quad(b, {-.04, 1.955, CAR_L - .31}, {1.04, 1.955, CAR_L - .31}, {1.0, 1.955, CAR_L - .20}, {-.0, 1.955, CAR_L - .20})
-	for g, i in GAUGES { key := i == 0 ? "speedo" : i == 1 ? "press" : i == 2 ? "press" : "amp"; gauge_face(b, g, key) }
-	pen(b, .Sign, 1, .5, 1); a := sign_uv("ats"); gr, gu, _ := gauge_basis(); c := vec3{.10, 1.80, CAR_L - .372}; quad(b, c + gr * -.09 - gu * .045, c + gr * .09 - gu * .045, c + gr * .09 + gu * .045, c + gr * -.09 + gu * .045, {a.x, a.w}, {a.z, a.y})
-	pen(b, .Metal, {.72, .70, .62}, .35); tube(b, LEVER_P - {0, .03, 0}, LEVER_P + {0, .03, 0}, .105, .10, 18); tube(b, BRAKE_P - {0, .03, 0}, BRAKE_P + {0, .03, 0}, .085, .08, 18)
-	pen(b, .Interior, {.15, .16, .15}, 0); box2(b, {.34, FLOOR + .42, CAR_L - 1.48}, {.78, FLOOR + .52, CAR_L - 1.10}); box2(b, {.36, FLOOR + .55, CAR_L - 1.52}, {.76, FLOOR + 1.0, CAR_L - 1.45}); rod(b, {.56, FLOOR, CAR_L - 1.3}, {.56, FLOOR + .42, CAR_L - 1.3}, .04, 8)
-
 	// ---- under floor
 	pen(b, .Plain, {.20, .20, .20}, .85); box2(b, {-1.1, .82, .35}, {1.1, FLOOR - .02, CAR_L - .4})
 	r := Rng{77}
@@ -205,69 +198,19 @@ car_body :: proc(b: ^Builder, L: Livery, no: string) -> Mesh {
 	m.r = 14
 	return m
 }
-GAUGES := [4]vec3{{.52, 1.835, .105}, {.76, 1.82, .075}, {.945, 1.82, .075}, {.30, 1.82, .075}} // x, y, radius
-LEVER_P := vec3{.86, 1.715, CAR_L - .555} // master controller, driver's left hand
-BRAKE_P := vec3{.22, 1.715, CAR_L - .555} // brake valve, right hand
-gauge_basis :: proc() -> (r, u, n: vec3) { r = {-1, 0, 0}; u = linalg.normalize(vec3{0, .255, .09}); n = linalg.normalize(vec3{0, .09, -.255}); return }
-gauge_centre :: proc(g: vec3) -> vec3 { t := (g.y - 1.70) / .255; _, _, n := gauge_basis(); return vec3{g.x, g.y, CAR_L - .40 + .09 * t} + n * .012 }
-@(private = "file")
-gauge_face :: proc(b: ^Builder, g: vec3, key: string) {
-	r, u, n := gauge_basis()
-	c := gauge_centre(g)
-	q := sign_uv(key)
-	pen(b, .Sign, 1, .30, 1)
-	quad(b, c - r * g.z - u * g.z, c + r * g.z - u * g.z, c + r * g.z + u * g.z, c - r * g.z + u * g.z, {q.x, q.w}, {q.z, q.y})
-	pen(b, .Metal, {.55, .55, .52}, .3); for k in 0 ..< 20 { a0, a1 := f32(k) / 20 * math.TAU, f32(k + 1) / 20 * math.TAU; rod(b, c + (r * math.cos(a0) + u * math.sin(a0)) * g.z + n * .004, c + (r * math.cos(a1) + u * math.sin(a1)) * g.z + n * .004, .006, 5) }
-}
 
 models_build :: proc(b: ^Builder) {
 	M := &models
 	for L, i in LIVERIES {
-		M.car[i].body = car_body(b, L, L.no[0])
-		m := mesh_begin(b) // door leaf, local origin at its centre
-		pen(b, .Enamel, L.lower); quad(b, {0, FLOOR, -DOOR_HW}, {0, FLOOR, DOOR_HW}, {0, SILL - .1, DOOR_HW}, {0, SILL - .1, -DOOR_HW})
-		pen(b, .Enamel, L.belt); for z in ([]f32{-1, 1}) do quad(b, {0, SILL - .1, z * DOOR_HW}, {0, SILL - .1, z * (DOOR_HW - .16)}, {0, HEAD, z * (DOOR_HW - .16)}, {0, HEAD, z * DOOR_HW})
-		quad(b, {0, SILL - .1, -DOOR_HW}, {0, SILL - .1, DOOR_HW}, {0, SILL + .02, DOOR_HW}, {0, SILL + .02, -DOOR_HW}); quad(b, {0, HEAD - .1, -DOOR_HW}, {0, HEAD - .1, DOOR_HW}, {0, HEAD, DOOR_HW}, {0, HEAD, -DOOR_HW})
-		pen(b, .Glass, 1, 0); quad(b, {0, SILL, -DOOR_HW + .16}, {0, SILL, DOOR_HW - .16}, {0, HEAD - .1, DOOR_HW - .16}, {0, HEAD - .1, -DOOR_HW + .16})
-		mesh_end(b, &m, 3.4); M.car[i].door = m
+		v0, i0 := len(b.v), len(b.i)
+		M.car[i].far = car_body(b, L, L.no[0])
+		append(&forge.bake_list, forge.Bake{b, v0, len(b.v), i0, len(b.i), .05, .03})
+		M.car[i].body = car_detail(b, L, L.no[0])
+		for &d, k in M.car[i].door do d = door_leaf(b, L, k == 0 ? 1 : -1)
 	}
-	{ // bogie frame, origin at its pivot on rail level
-		m := mesh_begin(b)
-		pen(b, .Plain, {.17, .17, .17}, .8)
-		for sx in ([]f32{-1, 1}) { box(b, {sx * .82, .52, 0}, {.07, .10, 1.12}); for z in ([]f32{-.82, .82}) { box(b, {sx * .86, .41, z}, {.09, .13, .15}); pen(b, .Metal, {.42, .42, .40}, .6); tube(b, {sx * .86, .54, z}, {sx * .86, .74, z}, .07, .07, 8); pen(b, .Plain, {.17, .17, .17}, .8) }; pen(b, .Metal, {.40, .40, .38}, .6); for z in ([]f32{-.16, .16}) do tube(b, {sx * .82, .40, z}, {sx * .82, .80, z}, .085, .085, 10); pen(b, .Plain, {.17, .17, .17}, .8) }
-		box(b, {0, .55, 0}, {.82, .10, .18}); pen(b, .Plain, {.26, .26, .26}, .7); tube(b, {-.32, .44, .42}, {.32, .44, .42}, .19, .19, 12); tube(b, {-.32, .44, -.42}, {.32, .44, -.42}, .19, .19, 12)
-		mesh_end(b, &m, 1.6); M.bogie = m
-		m = mesh_begin(b) // wheelset, origin on the axle
-		for sx in ([]f32{-1, 1}) { pen(b, .Metal, {.66, .65, .63}, .25); tube(b, {sx * .505, 0, 0}, {sx * .60, 0, 0}, .405, .400, 22); tube(b, {sx * .485, 0, 0}, {sx * .507, 0, 0}, .432, .432, 22); pen(b, .Plain, {.32, .24, .19}, .8); tube(b, {sx * .601, 0, 0}, {sx * .606, 0, 0}, .33, .33, 16); pen(b, .Plain, {.16, .13, .11}, .8); for a in 0 ..< 3 { t := f32(a) * 2.094; box(b, {sx * .607, math.cos(t) * .2, math.sin(t) * .2}, {.004, .045, .045}) } }
-		pen(b, .Metal, {.4, .38, .36}, .6); tube(b, {-.5, 0, 0}, {.5, 0, 0}, .06, .06, 8)
-		mesh_end(b, &m, .8); M.wheelset = m
-		m = mesh_begin(b) // pantograph frame and roof gear, on the car roof
-		pen(b, .Metal, {.42, .44, .43}, .5)
-		base := EAVE + .60
-		for sx in ([]f32{-1, 1}) { pen(b, .Plain, {.62, .34, .20}, .3); for z in ([]f32{-.6, .6}) do tube(b, {sx * .48, EAVE + .40, z}, {sx * .48, base, z}, .05, .035, 7); pen(b, .Metal, {.42, .44, .43}, .5); rod(b, {sx * .48, base, -.75}, {sx * .48, base, .75}, .025)
-			for z in ([]f32{-1, 1}) { knee := vec3{sx * .52, (base + WIRE_Y) / 2, z * .92}; rod(b, {sx * .48, base, z * .28}, knee, .020); rod(b, knee, {sx * .30, WIRE_Y - .06, z * .14}, .015) } }
-		for z in ([]f32{-.92, .92}) do rod(b, {-.52, (base + WIRE_Y) / 2, z}, {.52, (base + WIRE_Y) / 2, z}, .014)
-		for z in ([]f32{-.14, .14}) { pen(b, .Metal, {.55, .50, .42}, .4); rod(b, {-.46, WIRE_Y - .02, z}, {.46, WIRE_Y - .02, z}, .022); for sx in ([]f32{-1, 1}) do rod(b, {sx * .46, WIRE_Y - .02, z}, {sx * .72, WIRE_Y - .16, z}, .016) }
-		mesh_end(b, &m, 2.4); M.panto_hi = m
-		m = mesh_begin(b) // air conditioner
-		pen(b, .Plain, {.70, .71, .69}, .6); box2(b, {-.72, EAVE + .34, -1.05}, {.72, EAVE + .68, 1.05}); pen(b, .Plain, {.22, .23, .23}, .8); for z in 0 ..< 6 do box(b, {0, EAVE + .69, -.8 + f32(z) * .32}, {.55, .006, .08}); for sx in ([]f32{-1, 1}) do box(b, {sx * .722, EAVE + .52, 0}, {.004, .09, .85})
-		mesh_end(b, &m, 2.0); M.panto_lo = m
-	}
-	{ // cab controls, pivots at the origin
-		m := mesh_begin(b)
-		pen(b, .Metal, {.74, .72, .64}, .3); tube(b, {0, .02, 0}, {0, .075, 0}, .035, .03, 12); rod(b, {0, .065, 0}, {0, .075, -.17}, .013, 8); pen(b, .Plain, {.10, .10, .10}, .3); sphere(b, {0, .10, -.175}, {.026, .036, .026}, 12, 8)
-		mesh_end(b, &m, .5); M.lever = m
-		m = mesh_begin(b)
-		pen(b, .Metal, {.80, .68, .36}, .3); tube(b, {0, .02, 0}, {0, .07, 0}, .03, .026, 12); rod(b, {0, .06, 0}, {0, .075, -.19}, .011, 8); pen(b, .Wood, {.45, .24, .12}, .3); tube(b, {0, .075, -.13}, {0, .08, -.225}, .02, .018, 10)
-		mesh_end(b, &m, .5); M.brake = m
-		m = mesh_begin(b)
-		pen(b, .Light, {.80, .10, .05}, .02, 1); r := vec3{-1, 0, 0}; _ = r
-		quad(b, {-.035, -.14, 0}, {.035, -.14, 0}, {.012, .82, 0}, {-.012, .82, 0}); pen(b, .Plain, {.12, .12, .12}, .4); tube(b, {0, 0, -.02}, {0, 0, .03}, .07, .07, 12)
-		mesh_end(b, &m, .5); M.needle = m
-		m = mesh_begin(b)
-		pen(b, .Plain, {.07, .07, .07}, .5); rod(b, 0, {0, .62, 0}, .008, 5); box(b, {0, .44, .008}, {.012, .27, .006})
-		mesh_end(b, &m, .8); M.wiper = m
-	}
+	gear_build(b)
+	forge.bake_all()
+	cab_rig_build()
 	{ // crossing barrier (unit length along +z), lamp head, signal
 		m := mesh_begin(b)
 		for k in 0 ..< 10 { pen(b, .Plain, k % 2 == 0 ? vec3{.93, .75, .06} : vec3{.09, .09, .09}, .5); z := f32(k) / 10; tube(b, {0, 0, z}, {0, 0, z + .1}, .032, .032, 6, false) }

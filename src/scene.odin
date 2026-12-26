@@ -78,6 +78,7 @@ env_step :: proc(f: ^Frame_U, dt: f32) {
 	f.wx = {env.rain, env.wet, env.cloud, env.fog}
 	f.cam.w = env.time
 	f.misc.w = el
+	f.cabp = {view.cab ? 1 : 0, max(env.night, env.dark), view.cab ? 5 : 26, 0}
 	env.lights_on = env.night > .12 || overcast > .8 || env.dark > .3
 }
 
@@ -127,12 +128,12 @@ cam_step :: proc(dt: f32, move: vec3) {
 	case .Cab:
 		amp := min(t.v / 12, 1)
 		bob := vec3{math.sin(tt * 7.3) * .004 + math.sin(tt * 2.1) * .006, (math.sin(tt * 11.7) + math.sin(tt * 17.1)) * .0028, 0} * amp
-		view.pos = O + X * (.26 + bob.x) + Y * (FLOOR + 1.36 + bob.y) + Z * (CAR_L - .92 - t.a * .03)
+		view.pos = O + X * (CAB_X + bob.x) + Y * (2.42 + bob.y) + Z * (CAR_L - 1.36 - t.a * .03)
 		look := cam.yaw
 		if abs(cam.yaw) < .02 do look = -clamp(p.curv[idx(p, t.s + t.dir * 14)] * t.dir * 9, -.35, .35) * -1 // glance into curves
-		view.dir = local(X, Y, Z, look, cam.pitch - .05)
+		view.dir = local(X, Y, Z, look, cam.pitch - .30)
 		view.up = linalg.normalize(Y + X * bob.x * .4)
-		view.fov = 62 * math.RAD_PER_DEG / cam.zoom
+		view.fov = 70 * math.RAD_PER_DEG / cam.zoom
 		view.cab = true
 		view.near = .05
 		view.rain_glass = env.rain
@@ -259,27 +260,42 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 		b: [4]Body; bg: [6]mat4
 		n, ng := train_bodies(&t, &b, &bg)
 		if linalg.length(b[0].m[3].xyz - eye) > 1500 do continue
-		detail := linalg.length(b[0].m[3].xyz - eye) < 180
+		gap := linalg.length(b[0].m[3].xyz - eye)
+		detail := gap < 180
 		cm := &M.car[t.liv]
+		single := LIVERIES[t.liv].style == 3
+		near := false
 		for k in 0 ..< n {
 			head := k == 0
 			tail := k == n - 1
-			par := vec4{head ? (env.lights_on || t.player ? 1 : .55) : 0, lamp, tail ? 1 : 0, 0}
-			push_draw(cm.body, b[k].m, 1, par)
-			if k % 2 == 0 do push_draw(M.panto_hi, b[k].m * translate({0, 0, 7.4}), 1, par)
-			push_draw(M.panto_lo, b[k].m * translate({0, 0, k % 2 == 0 ? 3.4 : 5.6}), 1, par, false)
+			mid := (b[k].m * vec4{0, 2, CAR_L / 2, 1}).xyz
+			close := linalg.length(mid - eye) < 60
+			if head do near = close
+			own := head && t.player && view.cab // sunlight falls through the real windows
+			par := vec4{head ? (env.lights_on || t.player ? 1 : .55) : 0, lamp + 2, tail ? 1 : 0, t.doors > .02 ? 1 : 0}
+			plain := vec4{par.x, lamp, par.z, par.w}
+			push_draw(close ? cm.body : cm.far, b[k].m, 1, par, own || !close)
+			if close && !own do push_caster(cm.far, b[k].m)
+			if k % 2 == 0 do push_draw(single ? M.panto_z : M.panto_hi, b[k].m * translate({0, 0, 7.4}), 1, plain)
+			if !LIVERIES[t.liv].wood || k % 2 == 1 do push_draw(M.panto_lo, b[k].m * translate({0, 0, k % 2 == 0 ? 3.4 : 5.6}), 1, plain, false)
 			left := t.side * t.dir > 0 ? f32(-1) : 1
 			if b[k].flip do left = -left
-			for sx in ([]f32{-1, 1}) do for z in ([]f32{2.62, 9.17}) {
-				o := sx == left ? smooth(0, 1, t.doors) * 1.17 : 0
-				push_draw(cm.door, b[k].m * translate({sx * (CAR_W - .045), 0, z + (z < 5 ? o : -o)}), 1, par, false)
+			for sx in ([]f32{-1, 1}) do for z in ([]f32{2.62, 9.17}) do for hand, hi in ([]f32{1, -1}) {
+				o := sx == left ? smooth(0, 1, t.doors) * .585 : 0
+				push_draw(cm.door[hi], b[k].m * translate({sx * (CAR_W - .0375), 0, z - sx * hand * (.311 + o)}) * rot_y(sx > 0 ? 0 : math.PI), 1, plain, false)
+			}
+			if close do for sx in ([]f32{-1, 1}) do for i in 0 ..< 11 { // straps swing with the ride
+				z := i < 9 ? 3.75 + f32(i) * .54 : .75 + f32(i - 9) * .6
+				h := hash1(i * 5 + k * 41 + int(sx))
+				sway := math.sin(env.time * (3.1 + h) + h * 20) * .05 * min(t.v / 8, 1)
+				push_draw(M.strap, b[k].m * translate({sx * .70, 2.92, z}) * rot_x(clamp(t.a * .09, -.2, .2) + sway) * rot_z(sway * 1.3), 1, plain, false)
 			}
 			if detail do for i in 0 ..< 11 { // passengers on board
 				h := hash1(ti * 100 + k * 17 + i * 3 + t.next * 7 * (i % 2))
 				if h < .42 do continue
 				sx: f32 = i % 2 == 0 ? 1 : -1
 				z := i < 9 ? 3.7 + f32(i) * .52 : 1.2 + f32(i - 9) * .3
-				push_draw(M.person[int(h * 40) % 4], b[k].m * translate({sx * .84, FLOOR - .44, z}) * rot_y(sx > 0 ? -math.PI / 2 : math.PI / 2), CLOTH[int(h * 90) % len(CLOTH)] , par, false)
+				push_draw(close ? M.seated[int(h * 40) % 4] : M.person[int(h * 40) % 4], b[k].m * translate({sx * .90, FLOOR + (close ? f32(.47) : -.44), z}) * rot_y(sx > 0 ? -math.PI / 2 : math.PI / 2), CLOTH[int(h * 90) % len(CLOTH)] , par, false)
 			}
 		}
 		for k in 0 ..< ng {
@@ -289,22 +305,12 @@ scene_draw :: proc(f: ^Frame_U, dt: f32) {
 		if t.player {
 			m := b[0].m
 			par := vec4{0, lamp, 0, 0}
-			ang := t.doors > .5 ? f32(-.5) : f32(t.notch) * .36 - .5
-			@(static) la, ba: f32
-			la = damp(la, ang, 14, dt); ba = damp(ba, f32(t.brake) * .27 - .9, 14, dt)
-			push_draw(M.lever, m * translate(LEVER_P) * rot_y(-la), 1, par, false)
-			push_draw(M.brake, m * translate(BRAKE_P) * rot_y(-ba), 1, par, false)
-			r, u, nn := gauge_basis()
-			vals := [4]f32{t.v * 3.6 / 60, t.bc / 1000, t.mr / 1000, t.amps / 600}
-			for g, i in GAUGES {
-				c := gauge_centre(g) + nn * .006
-				gm := mat4{r.x, u.x, nn.x, c.x, r.y, u.y, nn.y, c.y, r.z, u.z, nn.z, c.z, 0, 0, 0, 1}
-				s := g.z * .80
-				push_draw(M.needle, m * gm * rot_z((120 - 240 * clamp(vals[i], 0, 1)) * math.RAD_PER_DEG) * scale_m({s, s, .1}), 1, par, false)
-			}
-			w := view.wiper * .8
-			for x in ([]f32{-.02}) do push_draw(M.wiper, m * translate({x, 1.96, CAR_L + .03}) * rot_z(-w), 1, par, false)
-			push_draw(M.person[0], m * translate({-.75, FLOOR, CAR_L - 1.35}) * scale_m(cam.mode == .Cab || cam.mode == .Window ? 0.001 : 1), {.16, .18, .30}, par, false)
+			incab := view.cab
+			cab_rig_step(&t, dt)
+			if incab || near do cab_rig_draw(m, lamp, incab)
+			wv := front_windows(LIVERIES[t.liv].style)[0].v0 - .035
+			push_draw(M.wiper, m * translate({0, wv, CAR_L + .032 - LIVERIES[t.liv].rake * (wv - 1.9)}) * rot_x(-LIVERIES[t.liv].rake) * rot_z(-view.wiper * .8), 1, par, incab)
+			push_draw(M.person[0], m * translate({CAB_X, FLOOR - .28, CAR_L - 1.40}) * scale_m(cam.mode == .Cab ? 0.001 : 1), {.16, .18, .30}, par, false)
 			// headlights
 			o := b[0].m * vec4{0, 1.55, CAR_L + .2, 1}
 			fr := o.xyz - eye

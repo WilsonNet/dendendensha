@@ -5,7 +5,10 @@ single track, written in Odin on the SDL3 GPU API. Every model, texture and soun
 code in this repository; only the map data, elevation and two fonts are inputs.
 
     ./build.sh && ./build/enoden     # needs Odin, SDL3, glslc and ../vinland-ui (or VINLAND=path)
-    ./test.sh                        # runs the timetable on the whole line, no window or GPU
+    ./test.sh                        # drives the whole line and the lesson, no window or GPU
+
+New to trains? Choose **Learn to drive** on the title screen: a guided run from Fujisawa to Ishigami,
+then one stop on your own with a coach that shows the right handle position.
 
 ## Controls
 
@@ -21,7 +24,8 @@ code in this repository; only the map data, elevation and two fonts are inputs.
 | Right drag, wheel | Look, zoom |
 | Arrows, PgUp / PgDn, Shift | Fly the free camera |
 | K, L, [ ] | Weather, season, move the sun |
-| Tab, F1, M, F11, Esc | HUD, help, mute, fullscreen, pause |
+| Tab | In the cab: small HUD, all instruments, none. Elsewhere: on or off |
+| F1, M, F11, Esc | Help, mute, fullscreen, pause |
 
 Gamepad: shoulder buttons move the handle, A horn, B emergency, X doors, Y camera, right stick looks.
 
@@ -32,13 +36,19 @@ station, Inamuragasaki and Hase, so a late departure holds up the others.
 `--msaa=1` or `--size=1280x720` helps slower GPUs. `--shot=out.png --cam=2 --station=8 --hour=16`
 renders one frame without a window.
 
+## Making models
+
+Trains, cab and lettering are built with [`forge`](forge/README.md), a small Odin package in this
+repository for modelling, texturing, baking light and animating in code.
+
 ## What is real and what is not
 
 - Real: track alignment, passing loops, crossings, roads, building footprints, woods, coast and terrain.
 - Derived: speed limits come from curve radius, and the timetable from the 14 minute headway and the
   37 minute trip. Neither is the operator's official data.
 - Invented: building facades and heights where the map has none, shop names, platform details, garden
-  walls, passengers and traffic. All five train types share one body shape with their own livery.
+  walls, passengers and traffic. The five train types share one body with their own
+  front, livery, roof gear and saloon; the instrument panel is one design, based on photographs of older cars.
 - Shaders are compiled to SPIR-V, so it runs on Vulkan (developed on Linux).
 
 `assets/world.bin` is baked by `tools/bake_world.py` from OpenStreetMap extracts and GSI tiles.
