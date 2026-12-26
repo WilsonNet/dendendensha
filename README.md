@@ -102,4 +102,9 @@ the station, the season and the rain; what they wear is researched in [docs/ward
 - Elevation: Geospatial Information Authority of Japan (GSI) elevation tiles, processed.
 - Fonts: Noto Sans JP and Noto Serif JP, SIL Open Font License (`assets/fonts/OFL-Noto.txt`).
 
+## License
+
+The code is under the [GNU General Public License, version 3](LICENSE). The map data, elevation data and fonts keep
+their own terms, listed above.
+
 This is an unofficial fan project, not affiliated with Enoshima Electric Railway.
